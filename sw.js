@@ -1,5 +1,5 @@
 // VERSION is written by tools/stamp.py from the contents of the files below.
-const VERSION = 'e44d127500';
+const VERSION = '609aa6744d';
 const ASSETS = ['./', './app.css', './app.js', './logic.js', './db.js', './manifest.webmanifest', './icons/180.png', './icons/192.png', './icons/512.png'];
 const CACHE = 'trip-app-' + VERSION;
 

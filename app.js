@@ -18,7 +18,7 @@ const web = (url, text) => /^https?:/.test(url) && h`<a href="${url}" target="_b
 
 // ---- state ----
 const KEYS = { marks: {}, checks: {}, notes: {}, mine: {}, expenses: [] };
-let plan = null, trip = null, state = structuredClone(KEYS), pics = [], pickedDate = null, app = { cached: false, version: '' }, waiting = null;
+let plan = null, trip = null, state = structuredClone(KEYS), pics = [], pickedDate = null, app = { cached: null, version: '' }, waiting = null;
 let last = { category: 'Food', method: 'Cash' };
 const open = new Set(), urls = new Map();
 const bookingOf = s => trip.bookings.find(b => b.id === s.booking);
@@ -98,7 +98,7 @@ const screens = {
     const { now, next, rest } = nowNext(d.stops, state.marks, t);
     const dep = nextDeparture(trip, state.marks, live ? real : Math.max(real, at(d.starts))), depB = dep && bookingOf(dep), main = now || next;
     const urgent = sortBookings(trip.bookings).filter(b => !b.booked && b.urgency === 0);
-    return h`<div class="${d.line}">${head(dayLabel(d.date, true), app.cached ? h`<span class="tag booked">Offline ready</span>` : h`<span class="tag unverified">Not offline yet</span>`)}
+    return h`<div class="${d.line}">${head(dayLabel(d.date, true), app.cached ? h`<span class="tag booked">Offline ready</span>` : app.cached === false && h`<span class="tag unverified">Not offline yet</span>`)}
       <div class="row"><button data-act="day" data-id="${trip.days[i - 1]?.date || ''}" ${i ? '' : 'disabled hidden'}>Day before</button>
       <button data-act="day" data-id="${trip.days[i + 1]?.date || ''}" ${i < trip.days.length - 1 ? '' : 'disabled hidden'}>Day after</button></div>
       ${!live && h`<p class="note">${auto.phase === 'before' && d === auto.day ? `The trip starts in ${minutesText(at(d.starts) - real)}.` : auto.phase === 'after' && d === auto.day ? 'The trip is over. Export your expenses and save a backup.' : 'You are looking at a different day.'}
@@ -393,6 +393,7 @@ function status(worker) {
   return new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); worker.postMessage('status', [c.port2]); setTimeout(() => ok(null), 4000); });
 }
 async function offline() {
+  setTimeout(() => { if (app.cached === null) { app.cached = false; redraw(); } }, 6000); // say nothing until we know
   if (!('serviceWorker' in navigator)) return;
   const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
   const watch = w => w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) { waiting = w; bar(); } });
