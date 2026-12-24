@@ -2,8 +2,11 @@
 let opening;
 function db() {
   return opening ||= new Promise((ok, no) => {
-    const r = indexedDB.open('trip', 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('vouchers', { keyPath: 'id' }); };
+    const r = indexedDB.open('trip', 2);
+    r.onupgradeneeded = e => {
+      if (e.oldVersion < 1) { r.result.createObjectStore('kv'); r.result.createObjectStore('vouchers', { keyPath: 'id' }); }
+      if (e.oldVersion < 2) r.result.createObjectStore('photos', { keyPath: 'id' });
+    };
     r.onsuccess = () => {
       r.result.onclose = () => { opening = null; }; // iOS may close it while the app sleeps
       r.result.onversionchange = () => { r.result.close(); opening = null; };
@@ -33,6 +36,18 @@ export const set = (key, value) => run(['kv'], 'readwrite', t => { t.objectStore
 export const vouchers = () => run(['vouchers'], 'readonly', t => t.objectStore('vouchers').getAll());
 export const putVouchers = list => run(['vouchers'], 'readwrite', t => { for (const v of list) t.objectStore('vouchers').put(v); });
 export const dropVoucher = id => run(['vouchers'], 'readwrite', t => { t.objectStore('vouchers').delete(id); });
+
+export const photos = () => run(['photos'], 'readonly', t => t.objectStore('photos').getAll());
+
+/** Import the single trip file. Ticks, notes, expenses and vouchers you added yourself stay. */
+export const putPack = (trip, files, vouchers, photos) => run(['kv', 'vouchers', 'photos'], 'readwrite', t => {
+  const kv = t.objectStore('kv'), v = t.objectStore('vouchers'), p = t.objectStore('photos');
+  kv.put(trip, 'trip'); kv.put(files, 'files');
+  v.delete(IDBKeyRange.bound('pack-', 'pack-\uffff'));
+  for (const x of vouchers) v.put(x);
+  p.clear();
+  for (const x of photos) p.put(x);
+});
 
 /** Replace everything in one step: it either all lands or nothing changes. */
 export const replaceAll = (kv, list) => run(['kv', 'vouchers'], 'readwrite', t => {

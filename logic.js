@@ -9,7 +9,12 @@ export function clock(iso, tz) {
 
 export function dayLabel(date, long) {
   const d = new Date(date + 'T00:00:00Z');
-  return new Intl.DateTimeFormat('en-GB', { weekday: long ? 'long' : 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(d).replace(',', '');
+  return new Intl.DateTimeFormat('en-GB', { weekday: long ? 'long' : 'short', day: 'numeric', month: long ? 'long' : 'short', timeZone: 'UTC' }).format(d).replace(',', '');
+}
+
+export function duration(ms) {
+  const m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), hr = Math.floor(m % 1440 / 60);
+  return d ? `${d} ${d === 1 ? 'day' : 'days'}${hr ? ` ${hr} h` : ''}` : hr ? `${hr} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`;
 }
 
 /** Which trip day is it? Days overlap or leave gaps when the zone changes; the latest started day wins. */
@@ -20,7 +25,7 @@ export function pickDay(days, now) {
   return { day: days.filter(d => at(d.starts) <= now).pop(), phase: 'during' };
 }
 
-/** Now and next. Ticks move stops without a clock time forward; the clock moves the rest. */
+/** Now and next. The clock decides where you should be; a tick or a skip moves you on early. */
 export function nowNext(stops, marks, now) {
   const open = s => !marks[s.id];
   let base = -1;
@@ -36,58 +41,60 @@ export function nowNext(stops, marks, now) {
   return { now: cur >= 0 ? stops[cur] : null, next: rest[0] || null, rest: rest.slice(1) };
 }
 
-/** Next flight, train or bus with a fixed time, on any day. */
-export function nextDeparture(trip, marks, now) {
-  const kind = new Map(trip.bookings.map(b => [b.id, b.kind]));
-  return trip.days.flatMap(d => d.stops).find(s => s.start && at(s.start) > now && !marks[s.id]
-    && (s.flight || ['train', 'bus'].includes(kind.get(s.booking)))) || null;
+const minutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
+/** When to set off for a stop: the first timed departure on the way, or its start minus the travel time.
+    A stop that is itself a ride has no such time: its own start is the departure. */
+export function leaveAt(stop) {
+  const routes = stop.routes || [], ride = routes.find(r => r.depart);
+  if (!stop.start || ['train', 'bus', 'tram', 'flight'].includes(stop.kind)) return null;
+  if (ride) {
+    const early = (minutes(clock(stop.start, stop.tz)) - minutes(ride.depart) + 1440) % 1440;
+    return early && early < 720 ? { at: at(stop.start) - early * 60000, ride: ride.mode } : null;
+  }
+  const mins = routes.reduce((a, r) => a + (r.mins || 0), 0);
+  return mins ? { at: at(stop.start) - mins * 60000, ride: '' } : null;
 }
 
-/** One honest status per stop. An estimate is never shown as confirmed. */
-export function stopStatus(stop, booking) {
-  if (stop.flight || booking?.booked) return 'booked';
-  if (booking || stop.target) return 'target';
-  if (stop.routeOpen || [stop.mins, stop.fare, stop.other].includes(null)) return 'unverified';
-  return 'estimate';
+/** Where the sun is, for the colour of the sky at the top of the day. */
+export function skyAt(day, now, tz = 'Asia/Tokyo') {
+  const t = minutes(clock(now, tz)), up = minutes(day.sunrise), down = minutes(day.sunset);
+  if (t < up - 40 || t > down + 50) return 'night';
+  if (t < up + 50) return 'dawn';
+  return t > down - 60 ? 'dusk' : 'day';
 }
 
-/** Apply what you confirmed on the phone on top of the imported plan, without changing the plan. */
-export function withBookings(trip, mine) {
-  const bookings = trip.bookings.map(b => mine[b.id] ? { ...b, booked: true, mine: mine[b.id] } : b);
-  const byId = new Map(bookings.map(b => [b.id, b]));
+/** Cards you confirmed on the phone, laid over the imported plan without changing the plan. */
+export function withMine(trip, mine) {
+  const wallet = trip.wallet.map(c => mine[c.id] ? { ...c, booked: true, mine: mine[c.id] } : c);
+  const byStop = new Map(wallet.filter(c => c.stop).map(c => [c.stop, c]));
   const days = trip.days.map(d => ({
     ...d, stops: d.stops.map(s => {
-      const time = byId.get(s.booking)?.mine?.time;
-      if (!time || !s.start) return s;
-      const mins = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
-      const shift = (mins(time) - mins(clock(s.start, s.tz))) * 60000;
+      const card = byStop.get(s.id), time = card?.mine?.time;
+      if (!card) return s;
+      if (!time || !s.start) return { ...s, card: card.id };
+      const shift = (minutes(time) - minutes(clock(s.start, s.tz))) * 60000;
       const move = iso => iso && new Date(at(iso) + shift).toISOString();
-      const start = move(s.start), end = move(s.end);
-      return { ...s, start, end, time: end ? `${time}–${clock(end, s.tzEnd)}` : time };
+      return { ...s, card: card.id, start: move(s.start), end: move(s.end), remind: s.remind && { ...s.remind, at: move(s.remind.at) } };
     }),
   }));
-  return { ...trip, bookings, days };
+  return { ...trip, wallet, days };
 }
 
-export function sortBookings(bookings) {
-  const key = b => [b.booked ? 1 : 0, b.urgency, b.deadline || '9', b.date];
-  return [...bookings].sort((a, b) => {
-    const x = key(a), y = key(b);
-    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
-    return 0;
-  });
+/** Cards to show on a day: hotel cards for the whole stay, tickets on the days they are used. */
+export const cardsOn = (wallet, date) => wallet.filter(c => c.days[0] <= date && date <= c.days[1]);
+
+/** Everything with a clock attached, soonest first. Done, skipped and booked things drop out; overdue ones stay. */
+export function reminders(trip, state, now) {
+  const list = [], home = 'Asia/Kuala_Lumpur';
+  for (const d of trip.days) for (const s of d.stops) if (s.remind && !state.marks[s.id]) list.push({ id: 'r-' + s.id, at: at(s.remind.at), until: at(s.start), text: s.remind.text, stop: s.id, date: d.date, tz: s.tz });
+  for (const c of trip.wallet) if (c.deadline && !c.booked) list.push({ id: 'd-' + c.id, at: at(c.deadline), until: at(c.days[0] + 'T15:00:00Z'), text: `Book ${c.title}`, card: c.id, tz: home, deadline: true });
+  for (const t of trip.todos) if (t.due && !(state.checks[t.id] ?? t.done)) list.push({ id: 't-' + t.id, at: at(t.due), until: Infinity, text: t.title, todo: t.id, tz: home, deadline: true });
+  return list.filter(r => r.until > now).sort((a, b) => a.at - b.at);
 }
 
-export const yen = n => (n === null ? 'price unknown' : '¥' + Math.round(n).toLocaleString('en-US'));
+export const yen = n => '¥' + Math.round(n).toLocaleString('en-US');
 export const rm = n => 'RM' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-export function costText(stop, rate) {
-  const parts = [stop.fare, stop.other];
-  const known = parts.reduce((a, n) => a + (n || 0), 0);
-  const unknown = parts.includes(null);
-  if (!known) return unknown ? 'Cost unknown' : '';
-  return `${yen(known)} (${rm(known * rate)})${unknown ? ' + unknown' : ''}`;
-}
 
 export function spent(expenses, date, category) {
   return expenses.filter(e => (!date || e.date === date) && (!category || e.category === category)).reduce((a, e) => a + e.myr, 0);
@@ -104,15 +111,22 @@ export function toCsv(expenses) {
 export function checkTrip(t) {
   if (!t || typeof t !== 'object') return 'This file is not trip data.';
   if (t.app === 'trip-backup') return 'This is a backup file. Use Restore from backup instead.';
-  if (t.format !== 1) return 'This file is not trip data made for this app version.';
-  const lists = ['days', 'flights', 'hotels', 'bookings', 'todos', 'budget', 'prepaid', 'food', 'wish', 'shop', 'pack', 'backup', 'sos', 'tax', 'passes', 'buses', 'ticket', 'questions'];
-  const gone = lists.filter(k => !Array.isArray(t[k]));
-  if (gone.length || !t.days.length || !t.checks || !t.history || !(t.rate > 0)) return 'This trip data file is incomplete. Make it again on the computer.';
+  if (t.format !== 2) return 'This file was not made for this version of the app. Make it again on the computer.';
+  const lists = ['days', 'wallet', 'todos', 'budget', 'prepaid', 'shop', 'pack', 'sos', 'phrases', 'tax', 'passes', 'notes', 'decide'];
+  if (lists.some(k => !Array.isArray(t[k])) || !t.days.length || !t.checks || !t.stories || !t.photos || !(t.rate > 0)) return 'This trip file is incomplete. Make it again on the computer.';
   return '';
 }
 
+/** The single file for the phone: trip, vouchers, photos, calendar and PDF. A plain trip file also works. */
+export function checkImport(p) {
+  if (p?.app !== 'trip-pack') return checkTrip(p);
+  const fine = (list, type) => Array.isArray(list) && list.every(x => x && typeof x.data === 'string' && type.test(x.type));
+  if (p.format !== 2 || !fine(p.vouchers, /^image\//) || !fine(p.photos, /^image\//) || !fine(p.files, /^(text\/calendar|application\/pdf)$/)) return 'This trip file is damaged or old. Make it again on the computer.';
+  return checkTrip(p.trip);
+}
+
 export function checkBackup(b) {
-  if (!b || b.app !== 'trip-backup' || b.format !== 1 || !b.state || typeof b.state !== 'object') return 'This file is not a backup from this app.';
+  if (!b || b.app !== 'trip-backup' || b.format !== 2 || !b.state || typeof b.state !== 'object') return 'This file is not a backup from this app.';
   if (b.trip) { const bad = checkTrip(b.trip); if (bad) return bad; }
   const e = b.state.expenses;
   if (e && !(Array.isArray(e) && e.every(x => x && x.id && x.date && Number.isFinite(x.jpy) && Number.isFinite(x.myr)))) return 'The expenses in this backup are damaged.';

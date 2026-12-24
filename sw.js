@@ -1,6 +1,6 @@
 // VERSION is written by tools/stamp.py from the contents of the files below.
-const VERSION = '609aa6744d';
-const ASSETS = ['./', './app.css', './app.js', './logic.js', './db.js', './manifest.webmanifest', './icons/180.png', './icons/192.png', './icons/512.png'];
+const VERSION = 'ccd4ba5d10';
+const ASSETS = ['./', './app.css', './app.js', './screens.js', './store.js', './html.js', './art.js', './logic.js', './db.js', './manifest.webmanifest', './icons/180.png', './icons/192.png', './icons/512.png', './fonts/dela.woff2', './fonts/maru.woff2', './fonts/maru-bold.woff2', './fonts/OFL.txt', './art/asanoha.svg', './art/ichimatsu.svg', './art/ink.svg', './art/kasumi.svg', './art/seigaiha.svg', './art/shippo.svg', './art/yagasuri.svg'];
 const CACHE = 'trip-app-' + VERSION;
 
 self.addEventListener('install', e => {
@@ -17,10 +17,19 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  const key = e.request.mode === 'navigate' ? './' : e.request;
+  const stored = async () => (await (await caches.open(CACHE)).match(key, { ignoreSearch: true })) || caches.match(key, { ignoreSearch: true });
   e.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const hit = await cache.match(e.request.mode === 'navigate' ? './' : e.request, { ignoreSearch: true });
-    return hit || fetch(e.request);
+    const hit = await stored();
+    if (hit) return hit;
+    try { return await fetch(e.request); } catch (error) { // no signal: a busy phone can miss a stored file once, so look again
+      for (const wait of [100, 400, 1000]) {
+        await new Promise(ok => setTimeout(ok, wait));
+        const late = await stored();
+        if (late) return late;
+      }
+      throw error;
+    }
   })());
 });
 
