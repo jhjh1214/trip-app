@@ -94,9 +94,13 @@ const routeCard = r => h`<section class="route"><h3>${glyph(MODE[r.mode] || 'wal
 const MEAL = { cafe: 'Cafés nearby', breakfast: 'Breakfast choices', lunch: 'Lunch choices', dinner: 'Dinner choices', snack: 'Snacks nearby' };
 /** "From 640" becomes "From ¥640", "1,000 to 2,000" becomes "¥1,000 to 2,000". */
 const yenText = s => s && (/^[¥\d]/.test(s) ? '¥' + s.replace(/^¥/, '') : s.replace(/(?<![¥\d,])\d[\d,]{2,}/, '¥$&'));
-const eat = o => h`<li><div class="eathead"><h4>${o.name}</h4>${o.rating && h`<span class="score"><b>${o.rating}</b> ${o.by}</span>`}</div>${o.ja && h`<p lang="ja">${o.ja}</p>`}<p>${o.why}</p>
+/** Can one person eat here? "ask" and "none" mean it could not be proven. */
+const alone = x => x && (x.s === 'none' ? h`<p class="forone none">No rule against one person found.</p>` : x.s === 'ask'
+  ? h`<p class="forone ask"><b>Ask first: is one person OK?</b><span lang="ja">一人ですが、いいですか？</span></p>`
+  : h`<p class="forone"><b>${x.s === 'ok' ? 'Good for one' : 'For one, but note'}</b>${x.v}</p>`);
+const eat = o => h`<li><div class="eathead"><h4>${o.name}</h4>${o.rating && h`<span class="score"><b>${o.rating}</b> ${o.by}</span>`}</div>${o.ja && h`<p lang="ja">${o.ja}</p>`}<p>${o.why}</p>${alone(o.solo)}
   <p class="facts">${[o.kind, yenText(o.price), o.walk].filter(Boolean).map(x => h`<span>${x}</span>`)}</p><dl>${pair('Open', o.hours)}${pair('Closed', o.closed)}${pair('Paying', o.payment)}${pair('Address', o.address && h`<span lang="ja">${o.address}</span>`)}</dl>
-  <p>${web(o.map, 'Map')}</p>${sources(o.src)}</li>`;
+  <p>${web(o.map, 'Map')}</p>${sources([...o.src, ...(o.solo?.src || []).filter(u => !o.src.includes(u))])}</li>`;
 const FACT = { hours: 'Open', price: 'Price', payment: 'Paying', access: 'Getting in', rule: 'Rules', tip: 'Good to know', addressJa: 'Address' };
 
 function stopPage(id) {
