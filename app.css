@@ -1,0 +1,156 @@
+/* Direction: a Japanese station nameboard. One loud element (.board); everything else stays plain. */
+:root {
+  color-scheme: light dark;
+  --bg: #e6ecf2; --panel: #fff; --ink: #0f1d33; --soft: #43536a; --rule: #b9c5d3; --well: #eef2f7;
+  --warn: #ffe39a; --warn-ink: #3b2a00; --bad: #a8181f; --ok: #00693f;
+  --green: #00734a; --teal: #006a80; --blue: #1d4f91; --plum: #8a2a5b; --rust: #a2440a; --air: #4a5570; --on: #fff;
+  --round: ui-rounded, "Hiragino Maru Gothic ProN", "SF Pro Rounded", system-ui, sans-serif;
+  --line: var(--air);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c1526; --panel: #18253c; --ink: #f3f6fb; --soft: #b9c6d9; --rule: #3a4a66; --well: #101b2f;
+    --warn: #4d3a00; --warn-ink: #ffe8ad; --bad: #ff9a9a; --ok: #6bd8a4;
+    --green: #56cb9a; --teal: #57c5dc; --blue: #8bb7f5; --plum: #ef98c1; --rust: #f5a064; --air: #aebbd2; --on: #0c1526;
+  }
+}
+.green { --line: var(--green) } .teal { --line: var(--teal) } .blue { --line: var(--blue) }
+.plum { --line: var(--plum) } .rust { --line: var(--rust) } .air { --line: var(--air) }
+
+* { box-sizing: border-box; margin: 0 }
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; scroll-padding: 80px 0 110px }
+body { background: var(--bg); color: var(--ink); font: 17px/1.45 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; min-height: 100dvh }
+main { max-width: 640px; margin: 0 auto; padding: 12px 14px calc(96px + env(safe-area-inset-bottom)); outline: none }
+#bar { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: env(safe-area-inset-top) 14px 0 }
+#bar .note { max-width: 612px; margin: 8px auto }
+h1 { font: 700 28px/1.15 var(--round); text-wrap: balance }
+h2 { font: 700 21px/1.2 var(--round); margin: 26px 0 8px; text-wrap: balance }
+h3 { font: 700 19px/1.25 var(--round) }
+p + p { margin-top: 6px }
+a { color: var(--blue); text-underline-offset: 3px }
+[hidden] { display: none !important }
+.soft { color: var(--soft) }
+.small { font-size: 16px }
+.row { display: flex; gap: 10px; align-items: center; justify-content: space-between }
+.head { display: flex; gap: 10px; align-items: end; justify-content: space-between; margin-bottom: 12px }
+.empty { padding: 24px 0; color: var(--soft) }
+
+button, .btn, select, input, textarea { font: inherit; color: inherit }
+button, .btn { min-height: 48px; padding: 10px 16px; border: 2px solid var(--ink); border-radius: 12px; background: transparent; font-weight: 650; cursor: pointer; touch-action: manipulation; text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; text-align: center }
+button.main, .btn.main { background: var(--ink); color: var(--panel) }
+button.quiet { border-color: transparent; text-decoration: underline; text-underline-offset: 3px }
+button.bad { color: var(--bad); border-color: var(--bad) }
+button:active, .btn:active { transform: scale(.97) }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 6px }
+.btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px }
+.btns > * { flex: 1 1 130px }
+
+.note { background: var(--warn); color: var(--warn-ink); border-radius: 10px; padding: 10px 12px; margin: 8px 0 }
+.note button { color: inherit; border-color: currentColor; margin-top: 8px }
+
+/* the nameboard */
+.board { background: var(--panel); border-radius: 6px; overflow: hidden; border: 3px solid var(--line) }
+.board .face { padding: 14px 16px 16px }
+.board .when { font: 700 19px/1.3 var(--round); color: var(--line) }
+.board h2 { font-size: 32px; line-height: 1.1; margin: 4px 0 2px }
+.board .cn { font-size: 22px; line-height: 1.3 }
+.board .what { margin-top: 8px }
+.board .band { background: var(--line); color: var(--on); padding: 11px 44px 12px 16px; position: relative; clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 50%, calc(100% - 22px) 100%, 0 100%); min-height: 56px }
+.board .band b { font: 700 19px/1.25 var(--round); display: block }
+.board .foot { padding: 0 16px 16px }
+
+/* the day as a line with stops */
+.line { list-style: none; padding: 0; margin: 12px 0 }
+.stop { position: relative; padding: 0 0 10px 30px }
+.stop::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; width: 8px; background: var(--line) }
+.stop:first-child::before { top: 24px; border-radius: 4px 4px 0 0 } .stop:last-child::before { bottom: calc(100% - 34px) }
+.stop::after { content: ""; position: absolute; left: 2px; top: 16px; width: 20px; height: 20px; border-radius: 50%; background: var(--panel); border: 5px solid var(--line) }
+.stop.done::after { background: var(--line) }
+.stop.is-now::after { outline: 4px solid color-mix(in srgb, var(--line) 35%, transparent) }
+.card { background: var(--panel); border-radius: 10px; padding: 12px 14px }
+.stop .card { display: grid; grid-template-columns: 1fr auto; gap: 0 10px }
+.stop.is-now .card { box-shadow: inset 0 0 0 3px var(--line) }
+.stop.done h3, .stop.skipped h3 { color: var(--soft) } .stop.skipped h3 { text-decoration: line-through }
+.time { font: 700 18px/1.3 var(--round) }
+details > summary { list-style: none; cursor: pointer; touch-action: manipulation }
+details > summary::-webkit-details-marker { display: none }
+.stop details { grid-column: 1 / -1; border-top: 1px solid var(--rule); margin-top: 8px }
+.stop summary, .fold > summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; font-weight: 650 }
+.stop summary::after, .fold > summary::after { content: ""; width: 9px; height: 9px; border: solid currentColor; border-width: 0 3px 3px 0; transform: rotate(45deg); margin: 0 6px 4px 10px; flex: none }
+details[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px }
+.stop .wide { grid-column: 1 / -1 }
+.caution { border-left: 4px solid var(--line); padding-left: 10px; margin-top: 6px }
+.tick { width: 54px; height: 54px; padding: 0; border-radius: 50% }
+.tick svg { width: 26px; height: 26px }
+.tick[aria-pressed=true] { background: var(--line); border-color: var(--line); color: var(--on) }
+
+.tag { display: inline-block; font-size: 15px; font-weight: 700; line-height: 1.2; padding: 3px 8px; border-radius: 6px; border: 2px solid currentColor; white-space: nowrap }
+.tag.booked { background: var(--ok); border-color: var(--ok); color: var(--on) }
+.tag.target { color: var(--bad) }
+.tag.unverified { border-style: dashed; color: var(--soft) }
+.tag.estimate { border: 0; padding-left: 0; color: var(--soft); font-weight: 500 }
+
+dl { display: grid; gap: 8px; padding: 4px 0 8px }
+dt { color: var(--soft); font-size: 16px } dd { margin: 0 }
+
+/* the trip is exactly two Monday-to-Sunday weeks, so the picker is a small calendar */
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-bottom: 14px }
+.cal a { min-height: 50px; display: grid; place-content: center; text-align: center; text-decoration: none; color: var(--ink); background: var(--panel); border-radius: 8px; border-bottom: 5px solid var(--line); font: 700 19px/1.05 var(--round) }
+.cal small { font: 500 13px/1.2 system-ui, sans-serif; display: block }
+.cal a[aria-current] { background: var(--line); color: var(--on) }
+.cal .today { box-shadow: 0 0 0 3px var(--ink) }
+
+.list { display: grid; gap: 10px }
+.fold { background: var(--panel); border-radius: 10px; padding: 4px 14px }
+.fold + .fold { margin-top: 8px }
+.card .fold { padding: 0 }
+.fold > div { padding: 4px 0 12px }
+.menu { list-style: none; padding: 0; background: var(--panel); border-radius: 10px }
+.menu li + li { border-top: 1px solid var(--rule) }
+.menu a { display: flex; align-items: center; min-height: 54px; padding: 10px 14px; color: var(--ink); text-decoration: none; font-weight: 600 }
+.check { display: flex; gap: 12px; align-items: flex-start; min-height: 48px; padding: 10px 0 }
+.check + .check { border-top: 1px solid var(--rule) }
+.check input { width: 28px; height: 28px; flex: none; margin: 0; accent-color: var(--ok) }
+.check input:checked + span { color: var(--soft) }
+
+label.field { display: block; margin-top: 12px; font-weight: 600 }
+.field input, .field select, .field textarea { display: block; width: 100%; min-height: 50px; padding: 10px 12px; margin-top: 4px; border: 2px solid var(--soft); border-radius: 10px; background: var(--panel); font-weight: 400; font-size: 18px }
+.amount input { font: 700 34px/1.2 var(--round); min-height: 64px }
+.pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(94px, 1fr)); gap: 8px; border: 0; padding: 0; margin-top: 12px }
+.pick:has([name=method]) { grid-template-columns: repeat(4, 1fr) }
+.pick legend { font-weight: 600; padding: 0; margin-bottom: 4px }
+.pick label { position: relative }
+.pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0 }
+.pick span { display: grid; place-items: center; min-height: 48px; padding: 4px 6px; border: 2px solid var(--rule); border-radius: 10px; background: var(--panel) }
+.pick input:checked + span { background: var(--ink); color: var(--panel); border-color: var(--ink); font-weight: 700 }
+.pick input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px }
+progress { display: block; width: 100%; height: 12px; margin: 4px 0 12px; appearance: none; border: 0; border-radius: 6px; overflow: hidden; background: var(--rule) }
+progress::-webkit-progress-bar { background: var(--rule) } progress::-webkit-progress-value { background: var(--ok) }
+progress.over::-webkit-progress-value { background: var(--bad) }
+progress::-moz-progress-bar { background: var(--ok) } progress.over::-moz-progress-bar { background: var(--bad) }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap }
+
+.address { font: 700 22px/1.35 var(--round) }
+.phrase { font: 700 24px/1.4 "Hiragino Sans", "Yu Gothic", system-ui }
+.sos { font: 700 34px/1.2 var(--round) }
+
+nav { position: fixed; inset: auto 0 0; z-index: 3; background: var(--panel); border-top: 1px solid var(--rule); display: grid; grid-template-columns: repeat(6, 1fr); padding: 0 4px env(safe-area-inset-bottom) }
+nav a { min-height: 60px; display: grid; place-content: center; justify-items: center; gap: 2px; text-decoration: none; color: var(--soft); font-size: 13px; font-weight: 600 }
+nav svg { width: 25px; height: 25px }
+nav a[aria-current] { color: var(--ink); box-shadow: inset 0 4px 0 var(--ink) }
+svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round }
+
+dialog { width: min(600px, 100%); max-width: 100%; max-height: 90dvh; margin: auto auto 0; border: 0; border-radius: 18px 18px 0 0; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); background: var(--bg); color: var(--ink); overscroll-behavior: contain }
+dialog::backdrop { background: rgb(5 12 25 / .6) }
+dialog h2 { margin-top: 0 }
+dialog.full { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; padding: calc(14px + env(safe-area-inset-top)) 16px calc(14px + env(safe-area-inset-bottom)) }
+dialog.full .address { font-size: 34px } dialog.full .phrase { font-size: 32px }
+dialog.full[open] { display: flex; flex-direction: column; gap: 14px }
+.shot { flex: 1; overflow: auto; background: #fff; min-height: 0 }
+.shot img { display: block; width: 100% } .shot.zoom img { width: 250% }
+#toast { position: fixed; left: 14px; right: 14px; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 5; max-width: 560px; margin: auto; background: var(--ink); color: var(--panel); border-radius: 10px; padding: 12px 14px; font-weight: 600; display: none }
+#toast.on { display: block }
+@media (prefers-reduced-motion: no-preference) {
+  button, .btn { transition: transform .1s } .stop::after, .tick { transition: background-color .2s }
+}
+@media (max-width: 340px) { nav a { font-size: 12px } .board h2 { font-size: 27px } }
