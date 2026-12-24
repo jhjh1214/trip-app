@@ -44,15 +44,15 @@ export function nowNext(stops, marks, now) {
 const minutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
 /** When to set off for a stop: the first timed departure on the way, or its start minus the travel time.
-    A stop that is itself a ride has no such time: its own start is the departure. */
+    A stop that is itself a ride has no such time when its own start is the departure. */
 export function leaveAt(stop) {
   const routes = stop.routes || [], ride = routes.find(r => r.depart);
-  if (!stop.start || ['train', 'bus', 'tram', 'flight'].includes(stop.kind)) return null;
+  if (!stop.start) return null;
   if (ride) {
     const early = (minutes(clock(stop.start, stop.tz)) - minutes(ride.depart) + 1440) % 1440;
     return early && early < 720 ? { at: at(stop.start) - early * 60000, ride: ride.mode } : null;
   }
-  const mins = routes.reduce((a, r) => a + (r.mins || 0), 0);
+  const mins = ['train', 'bus', 'tram', 'flight'].includes(stop.kind) ? 0 : routes.reduce((a, r) => a + (r.mins || 0), 0);
   return mins ? { at: at(stop.start) - mins * 60000, ride: '' } : null;
 }
 
@@ -76,9 +76,34 @@ export function withMine(trip, mine) {
       const shift = (minutes(time) - minutes(clock(s.start, s.tz))) * 60000;
       const move = iso => iso && new Date(at(iso) + shift).toISOString();
       return { ...s, card: card.id, start: move(s.start), end: move(s.end), remind: s.remind && { ...s.remind, at: move(s.remind.at) } };
-    }),
+    }).sort((a, b) => at(a.start) - at(b.start)), // a ticket for another time also changes the order
   }));
   return { ...trip, wallet, days };
+}
+
+/** What you saved for places that a newer trip file no longer has. It stays stored, so it must stay visible. */
+export function leftOver(plan, state, pics) {
+  const stops = new Set(plan.days.flatMap(d => d.stops.map(s => s.id))), cards = new Set(plan.wallet.map(c => c.id));
+  return {
+    notes: Object.entries(state.notes).filter(([id]) => !stops.has(id)).map(x => x[1]),
+    bookings: Object.entries(state.mine).filter(([id]) => !cards.has(id)).map(x => x[1]),
+    pics: pics.filter(p => p.owner && !cards.has(p.owner)),
+  };
+}
+
+/** The calendar file with what you did on this phone: booked cards lose their warnings and take the time on your ticket. */
+export function myCalendar(ics, trip, state) {
+  const card = new Map(trip.wallet.map(c => [c.id, c])), stops = new Map(trip.days.flatMap(d => d.stops.map(s => [s.id, s])));
+  const stampOf = (iso, tz) => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'medium', timeZone: tz }).format(new Date(iso)).replace(/[-:]/g, '').replace(' ', 'T');
+  return ics.replace(/BEGIN:VEVENT[\s\S]*?END:VEVENT\r\n/g, block => {
+    const uid = /UID:(.*)@trip\.local/.exec(block)?.[1] || '', s = stops.get(uid), c = s?.card && card.get(s.card);
+    if (uid.endsWith('-deadline') && card.get(uid.slice(0, -9))?.booked) return '';
+    if (uid.endsWith('-todo') && state.checks[uid.slice(0, -5)]) return '';
+    if (!c?.mine) return block;
+    const put = (line, iso, tz) => { if (iso) block = block.replace(new RegExp(`(${line};TZID=[^:]*:)\\d{8}T\\d{6}`), `$1${stampOf(iso, tz)}`); };
+    put('DTSTART', s.start, s.tz); put('DTEND', s.end, s.tzEnd);
+    return block.replace('SUMMARY:NOT BOOKED YET: ', 'SUMMARY:');
+  });
 }
 
 /** Cards to show on a day: hotel cards for the whole stay, tickets on the days they are used. */

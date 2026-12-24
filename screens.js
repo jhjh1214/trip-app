@@ -1,7 +1,7 @@
 // Every screen as HTML. Reads shared state from store.js; changes nothing.
 import { glyph, kanjiDay, kanjiWeekday, motifOf, stamp } from './art.js';
 import { h } from './html.js';
-import { at, cardsOn, clock, dayLabel, duration, leaveAt, nowNext, pickDay, reminders, rm, skyAt, spent, yen } from './logic.js';
+import { at, cardsOn, clock, dayLabel, duration, leaveAt, leftOver, nowNext, pickDay, reminders, rm, skyAt, spent, yen } from './logic.js';
 import { app, media, state, view } from './store.js';
 
 export const web = (url, text) => /^https?:/.test(url) && h`<a href="${url}" target="_blank" rel="noopener noreferrer">${text} (needs data)</a>`;
@@ -37,7 +37,7 @@ function leg(s) {
   const r = s.routes || [];
   if (!r.length) return '';
   const mins = r.every(x => x.mins || x.mode === 'walk') && r.reduce((a, x) => a + (x.mins || 0), 0), fare = r.reduce((a, x) => a + (x.fare || 0), 0);
-  const body = h`<span class="legicons">${r.map(x => glyph(MODE[x.mode] || 'walk'))}</span><span>${[mins && `${mins} min`, fare && yen(fare)].filter(Boolean).join(', ')}</span>`;
+  const body = h`<span class="legicons">${r.map(x => glyph(MODE[x.mode] || 'walk'))}</span><span>${[mins && `${mins} min`, fare && yen(fare)].filter(Boolean).join(', ') || { flight: 'Flight', walk: 'Walk' }[r[0].mode] || 'Ride'}</span>`;
   return h`<li class="leg"><a href="#stop/${s.id}/way" aria-label="How to get to ${s.title}">${body}<b>Route</b></a></li>`;
 }
 function row(s, d, cur) {
@@ -92,8 +92,10 @@ const routeCard = r => h`<section class="route"><h3>${glyph(MODE[r.mode] || 'wal
   ${r.signs && h`<p class="signs"><i>Look for</i><span lang="ja">${r.signs}</span></p>`}
   <dl>${pair('How often', r.every)}${pair('Platform', r.platform)}${pair('Exit', r.exit)}${pair('With your suitcase', r.luggage)}${pair('If you miss it', r.missed)}</dl>${sources(r.src)}</section>`;
 const MEAL = { cafe: 'Cafés nearby', breakfast: 'Breakfast choices', lunch: 'Lunch choices', dinner: 'Dinner choices', snack: 'Snacks nearby' };
+/** "From 640" becomes "From ¥640", "1,000 to 2,000" becomes "¥1,000 to 2,000". */
+const yenText = s => s && (/^[¥\d]/.test(s) ? '¥' + s.replace(/^¥/, '') : s.replace(/(?<![¥\d,])\d[\d,]{2,}/, '¥$&'));
 const eat = o => h`<li><div class="eathead"><h4>${o.name}</h4>${o.rating && h`<span class="score"><b>${o.rating}</b> ${o.by}</span>`}</div>${o.ja && h`<p lang="ja">${o.ja}</p>`}<p>${o.why}</p>
-  <p class="facts">${[o.kind, o.price && `¥${o.price.replace(/^¥/, '')}`, o.walk].filter(Boolean).map(x => h`<span>${x}</span>`)}</p><dl>${pair('Open', o.hours)}${pair('Closed', o.closed)}${pair('Paying', o.payment)}${pair('Address', o.address && h`<span lang="ja">${o.address}</span>`)}</dl>
+  <p class="facts">${[o.kind, yenText(o.price), o.walk].filter(Boolean).map(x => h`<span>${x}</span>`)}</p><dl>${pair('Open', o.hours)}${pair('Closed', o.closed)}${pair('Paying', o.payment)}${pair('Address', o.address && h`<span lang="ja">${o.address}</span>`)}</dl>
   <p>${web(o.map, 'Map')}</p>${sources(o.src)}</li>`;
 const FACT = { hours: 'Open', price: 'Price', payment: 'Paying', access: 'Getting in', rule: 'Rules', tip: 'Good to know', addressJa: 'Address' };
 
@@ -106,7 +108,7 @@ function stopPage(id) {
     ${image(s.photo, 'hero')}${p && h`<p class="credit">${!p.exact && `${p.shows}. `}Photo: ${p.by || 'unknown'}, ${p.license}</p>`}
     <p class="date">${span(s)}</p><h1>${s.title}</h1>${s.ja && h`<button class="jabtn" data-act="big" data-id="${s.id}" aria-label="Show the Japanese name full screen"><span lang="ja">${s.ja}</span></button>`}
     <p class="lead">${s.do}</p>${go && h`<p class="callout">${go.ride ? h`Your ${go.ride} leaves at <b>${clock(go.at, s.tz)}</b>.` : h`<b>Leave by ${clock(go.at, s.tz)}</b> to arrive on time.`}</p>`}
-    <div class="btns"><button class="main" data-act="done" data-id="${s.id}">${mark === 'done' ? 'Remove stamp' : 'Stamp as done'}</button><button data-act="skip" data-id="${s.id}">${mark === 'skipped' ? 'Undo skip' : 'Skip'}</button></div>
+    <div class="btns"><button class="${mark === 'done' ? '' : 'main'}" data-act="done" data-id="${s.id}">${mark === 'done' ? 'Remove stamp' : 'Stamp as done'}</button><button data-act="skip" data-id="${s.id}">${mark === 'skipped' ? 'Undo skip' : 'Skip'}</button></div>
     ${card && h`<h2>Your ${KINDNAME[card.kind].toLowerCase()}</h2>${pass(card)}`}
     ${Object.keys(s.facts).length > 0 && h`<dl class="sheet">${Object.entries(FACT).map(([k, label]) => s.facts[k] && pair(label, k === 'addressJa' ? h`<span lang="ja">${s.facts[k].v}</span>` : s.facts[k].v))}${s.spend > 0 && pair('Budget here', `${yen(s.spend)} (${rm(s.spend * view.trip.rate)})`)}</dl>`}
     ${s.routes?.length > 0 && h`<h2 id="way">How to get here</h2>${s.routes.map(routeCard)}`}
@@ -125,9 +127,9 @@ export const screens = {
     const mine = live ? [...soon.filter(r => r.date === d.date), ...soon.filter(r => r.deadline && r.at - now < 864e5)].slice(0, 3) : auto.phase === 'before' ? soon.filter(r => r.deadline).slice(0, 4) : [];
     const go = main && leaveAt(main), hidden = new Set(live ? d.stops.slice(0, Math.max(0, d.stops.indexOf(main))).filter(s => state.marks[s.id] || at(s.end || s.start) < now).map(s => s.id) : []);
     return h`<div class="${d.line}">${cover(d, now, live)}
-      ${!live && h`<p class="callout">${d !== auto.day ? h`You are looking at another day. <button class="quiet" data-act="day" data-id="">Go to ${auto.phase === 'during' ? 'today' : dayLabel(auto.day.date)}</button>` : auto.phase === 'before' ? h`<b class="count">${duration(at(d.starts) - now)}</b> until you fly.` : 'The trip is over. Export your expenses and save a backup in More.'}</p>`}
+      ${!live && h`<p class="callout">${d !== auto.day ? h`You are looking at another day. <button class="quiet" data-act="day" data-id="">Go to ${auto.phase === 'during' ? 'today' : dayLabel(auto.day.date)}</button>` : auto.phase === 'before' ? h`<b class="count">${duration(at((d.stops.find(s => s.kind === 'flight') || d.stops[0]).start) - now)}</b> until you fly.` : 'The trip is over. Export your expenses in Money and save a backup in More.'}</p>`}
       ${live && main && h`<section class="nowcard" aria-label="${nn.now ? 'Now' : 'Next'}">${image(main.photo, '')}<div><p class="date">${nn.now ? 'Now' : 'Next'}, ${span(main)}</p><h2>${main.title}</h2>${main.ja && h`<p lang="ja">${main.ja}</p>`}<p>${main.do}</p>
-        ${nn.now && main.end ? h`<progress max="${at(main.end) - at(main.start)}" value="${Math.max(0, now - at(main.start))}" aria-label="Time used here"></progress><p class="soft">${duration(at(main.end) - now)} left here</p>` : go && h`<p class="leave ${go.at < now ? 'late' : ''}">${go.at > now ? h`${go.ride ? `Your ${go.ride} leaves` : 'Leave'} in <b>${duration(go.at - now)}</b>, at ${clock(go.at, main.tz)}` : h`<b>${go.ride ? `The ${clock(go.at, main.tz)} ${go.ride} has left. See Details for the next one.` : 'Leave now'}</b>`}</p>`}
+        ${nn.now && main.end ? h`<progress max="${at(main.end) - at(main.start)}" value="${Math.max(0, now - at(main.start))}" aria-label="Time used here"></progress><p class="soft">${duration(at(main.end) - now)} left here</p>` : go && h`<p class="leave ${go.at < now && !go.ride ? 'late' : ''}">${go.at > now ? h`${go.ride ? `Your ${go.ride} leaves` : 'Leave'} in <b>${duration(go.at - now)}</b>, at ${clock(go.at, main.tz)}` : h`<b>${go.ride ? `The ${clock(go.at, main.tz)} ${go.ride} has left. If you missed it, see Details.` : 'Leave now'}</b>`}</p>`}
         <div class="btns"><a class="btn" href="#stop/${main.id}">Details</a><button class="main" data-act="done" data-id="${main.id}">Stamp it</button></div>
         ${nn.now && nn.next && h`<a class="then" href="#stop/${nn.next.id}/way"><span>Then ${clock(nn.next.start, nn.next.tz)}</span><b>${nn.next.title}</b></a>`}</div></section>`}
       ${mine.length > 0 && h`<h2>${live ? 'Coming up' : 'To do before you go'}</h2><ul class="rem">${mine.map(r => remindRow(r, now))}</ul>`}
@@ -150,7 +152,7 @@ export const screens = {
   },
   stop: stopPage,
   money() {
-    const p = pickDay(view.trip.days, Date.now()), d = view.trip.days.find(x => x.date === view.picked) || p.day, list = state.expenses;
+    const p = pickDay(view.trip.days, Date.now()), d = p.day, list = state.expenses;
     const meter = (name, goal) => { const x = spent(list, d.date, name); return h`<p class="row"><span>${name}</span><span class="num">${rm(x)}${goal ? ` of ${rm(goal)}` : ''}</span></p>${goal && h`<progress class="${x > goal ? 'over' : ''}" max="${goal}" value="${Math.min(x, goal)}" aria-label="${name} spent"></progress>`}`; };
     const dates = [...new Set(list.map(e => e.date))].sort().reverse();
     return h`<h1>Money</h1><p class="total num">${rm(spent(list))}</p><p class="soft">spent on this trip so far</p><button class="main wide" data-act="spend" data-id="">Add expense</button>
@@ -175,15 +177,16 @@ const MORE = {
   sos: ['bell', 'Emergency', () => h`<ul class="list">${view.trip.sos.map(s => { const tel = /^\+?[\d-]{3,}$/.test(s.contact); return h`<li class="panel"><h3>${s.title}</h3>${tel ? h`<a class="sos" href="tel:${s.contact.replace(/-/g, '')}">${s.contact}</a>` : h`<p><b>${s.contact}</b></p>`}<p>${s.action}</p></li>`; })}</ul>`],
   phrases: ['lantern', 'Say it in Japanese', () => h`<p class="lead">Tap one to show it full screen.</p><ul class="menu">${view.trip.phrases.map((p, i) => h`<li><button class="phraserow" data-act="phrase" data-id="${i}"><span>${p.en}</span><b lang="ja">${p.ja}</b><i>${p.romaji}</i></button></li>`)}</ul>`],
   todo: ['tick', 'Before you go', () => h`<div class="panel">${[...view.trip.todos].sort((a, b) => ((a.due || '9') < (b.due || '9') ? -1 : 1)).map(t => box(t.id, h`<b>${t.title}</b>${t.due && h`<span class="flag">by ${dayLabel(new Date(at(t.due) + 8 * 36e5).toISOString().slice(0, 10))}</span>`}<br>${t.text}`, dated(t)))}</div><ul class="plain">${view.trip.todos.filter(t => t.link).map(t => h`<li>${web(t.link, t.title)}</li>`)}</ul>`],
-  remind: ['days', 'Reminders', () => { const now = Date.now(); return h`<p class="lead">For alerts on your lock screen, add them to the iPhone calendar once. They then work with no signal.</p>${media.files.some(f => f.type === 'text/calendar') && h`<button class="main wide" data-act="file" data-id="${media.files.findIndex(f => f.type === 'text/calendar')}">Add reminders to calendar</button>`}<ul class="rem">${reminders(view.trip, state, now).slice(0, 60).map(r => h`${remindRow(r, now)}`)}</ul>`; }],
+  remind: ['days', 'Reminders', () => { const now = Date.now(); return h`<p class="lead">For alerts on your lock screen, add them to the iPhone calendar. They then work with no signal. Your bookings and ticket times are used. If you book something later, delete the old calendar and add it again.</p>${media.files.some(f => f.type === 'text/calendar') && h`<button class="main wide" data-act="file" data-id="${media.files.findIndex(f => f.type === 'text/calendar')}">Add reminders to calendar</button>`}<ul class="rem">${reminders(view.trip, state, now).slice(0, 60).map(r => h`${remindRow(r, now)}`)}</ul>`; }],
   packing: ['bag', 'Packing', () => [...new Set(view.trip.pack.map(p => p.group))].map(g => h`<h2>${g}</h2><div class="panel">${view.trip.pack.filter(p => p.group === g).map(p => box(p.id, h`${p.text}${p.notes && h`<br><span class="soft">${p.notes}</span>`}`, state.checks[p.id]))}</div>`)],
   shopping: ['yen', 'Shopping list', () => h`<div class="panel">${view.trip.shop.map(s => box(s.id, h`<b>${s.item}</b>${s.myr ? `, ${rm(s.myr)}` : ''}<br>${dayLabel(s.date)}, ${s.city}`, state.checks[s.id]))}</div>`],
   tax: ['star', 'Tax refund', () => h`<ol class="steps">${view.trip.tax.map(t => h`<li><b>${t.when}</b><br>${t.action}</li>`)}</ol>${sources([...new Set(view.trip.tax.flatMap(t => t.src))])}`],
   passes: ['train', 'Passes: buy or skip', () => h`<ul class="list">${view.trip.passes.map(p => h`<li class="panel"><h3>${p.name}</h3><p><span class="flag ${p.verdict === 'buy' ? 'ok' : ''}">${p.verdict === 'buy' ? 'Buy' : 'Skip'}</span> ${p.price ? yen(p.price) : ''}</p><p>${p.why}</p><p class="soft">${p.where}</p></li>`)}</ul>`],
   notes: ['pin', 'Good to know', () => view.trip.notes.map((n, i) => fold('n-' + i, n.topic, h`<p>${n.text}</p>${sources(n.src)}`))],
   stories: ['pagoda', 'Place stories', () => Object.entries(view.trip.stories).map(([k, p]) => fold('y-' + k, p.name || k, h`<p>${p.story}</p>${p.notice && h`<p class="callout"><b>Look for:</b> ${p.notice}</p>`}${sources(p.src)}`))],
-  data: ['wallet', 'Trip file and backup', () => h`<div class="panel"><h3>Trip file</h3><p>Made ${new Date(view.trip.made).toLocaleString('en-GB')}. A new file keeps your stamps, notes, bookings and expenses.</p><div class="btns"><button data-act="fetch">Download the newest trip</button><button data-act="import">Import trip file</button></div></div>
+  data: ['wallet', 'Trip file and backup', () => { const left = leftOver(view.plan, state, media.pics); return h`<div class="panel"><h3>Trip file</h3><p>Made ${new Date(view.trip.made).toLocaleString('en-GB')}. A new file keeps your stamps, notes, bookings and expenses.</p><div class="btns"><button data-act="fetch">Download the newest trip</button><button data-act="import">Import trip file</button></div></div>
+    ${left.notes.length + left.bookings.length + left.pics.length > 0 && h`<div class="panel"><h3>No longer in the plan</h3><p>You saved these for places that the newest trip file does not have.</p><ul class="plain">${left.bookings.map(b => h`<li>Booking ${[b.code, b.seat, b.time].filter(Boolean).join(', ')}</li>`)}${left.notes.map(n => h`<li>${n}</li>`)}</ul>${left.pics.map(p => h`<figure class="scan"><img src="${media.url(p)}" alt="Your saved ticket"></figure>`)}</div>`}
     ${media.files.length > 0 && h`<div class="panel"><h3>Calendar and printable copy</h3><div class="btns">${media.files.map((f, i) => h`<button data-act="file" data-id="${i}">${f.type === 'text/calendar' ? 'Share calendar' : 'Share PDF'}</button>`)}</div></div>`}
     <div class="panel"><h3>Backup</h3><p>Saves your stamps, notes, expenses, bookings and ticket pictures. Keep it private.</p><div class="btns"><button class="main" data-act="backup">Save a backup</button><button data-act="restore">Restore from backup</button></div></div>
-    <div class="panel"><h3>This app</h3><p>${app.cached ? 'Ready to use with no signal.' : 'Not stored for offline use yet. Open it once with internet.'}<br>Version ${app.version || 'unknown'}</p><p id="persist"></p><p class="soft">Fonts: Dela Gothic One and Zen Maru Gothic, SIL Open Font License.</p></div>`],
+    <div class="panel"><h3>This app</h3><p>${app.cached ? 'Ready to use with no signal.' : 'Not stored for offline use yet. Open it once with internet.'}<br>Version ${app.version || 'unknown'}</p><p id="persist"></p><p class="soft">Fonts: Dela Gothic One and Zen Maru Gothic, SIL Open Font License.</p></div>`; }],
 };

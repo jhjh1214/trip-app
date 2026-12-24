@@ -26,7 +26,8 @@ async function run(stores, mode, work, again = true) {
       tx.onerror = tx.onabort = () => no(tx.error);
     });
   } catch (e) {
-    if (again && e?.name === 'InvalidStateError') { opening = null; return run(stores, mode, work, false); }
+    // After sleep, iOS reports a lost database in several ways. Try once more.
+    if (again && e?.name !== 'QuotaExceededError') { opening = null; return run(stores, mode, work, false); }
     throw e;
   }
 }
