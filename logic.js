@@ -117,6 +117,15 @@ export function checkTrip(t) {
   return '';
 }
 
+/** Open the encrypted trip file from the app's own page. A wrong code or a changed file throws. */
+export async function unlock(bytes, code) {
+  const clean = code.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '');
+  const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('trip-app:' + clean));
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(5, 17), additionalData: bytes.slice(0, 5) }, key, bytes.slice(17));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
 /** The single file for the phone: trip, vouchers, photos, calendar and PDF. A plain trip file also works. */
 export function checkImport(p) {
   if (p?.app !== 'trip-pack') return checkTrip(p);

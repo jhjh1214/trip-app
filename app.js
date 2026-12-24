@@ -1,7 +1,7 @@
 import { glyph } from './art.js';
 import * as db from './db.js';
 import { h } from './html.js';
-import { checkBackup, checkImport, clock, dayLabel, pickDay, rm, toCsv, withMine, yen } from './logic.js';
+import { checkBackup, checkImport, clock, dayLabel, pickDay, rm, toCsv, unlock, withMine, yen } from './logic.js';
 import { cardSheet, findStop, screens } from './screens.js';
 import { app, KEYS, media, state, view } from './store.js';
 
@@ -44,9 +44,26 @@ function draw() {
 }
 const installed = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isPhone = () => /iPhone|iPad/.test(navigator.userAgent);
+let locked = null;
+/** The encrypted trip file. The download starts early and is kept until it has been opened. */
+function getLocked() {
+  return locked ||= (async () => {
+    const r = await fetch('trip.enc', { cache: 'no-store' });
+    if (!r.ok) throw new Error('download');
+    const total = Number(r.headers.get('content-length')), parts = [], reader = r.body.getReader();
+    let size = 0;
+    for (let x = await reader.read(); !x.done; x = await reader.read()) {
+      parts.push(x.value); size += x.value.length;
+      const p = $('#getting');
+      if (p?.dataset.on) p.textContent = total ? `Downloading, ${Math.min(99, Math.round(size / total * 100))}%` : 'Downloading';
+    }
+    return new Uint8Array(await new Blob(parts).arrayBuffer());
+  })().catch(e => { locked = null; throw e; });
+}
 function welcome() {
-  if (isPhone() && !installed()) return h`<div class="hello">${glyph('torii')}<h1>Put this on your Home Screen</h1><ol class="steps"><li>Tap the Share button in Safari.</li><li>Choose Add to Home Screen, then Add.</li><li>Close Safari and open Trip from the new icon.</li></ol><p class="callout">Import your trip only after opening it from the icon. Safari and the icon keep separate storage.</p></div>`;
-  return h`<div class="hello">${glyph('torii')}<h1>Import your trip</h1><p class="lead">Choose the trip-pack.json file you copied to this phone. It stays on this phone.</p><div class="btns"><button class="main" data-act="import">Import trip file</button><button data-act="restore">Restore from backup</button></div>
+  if (isPhone() && !installed()) return h`<div class="hello">${glyph('torii')}<h1>Put this on your Home Screen</h1><ol class="steps"><li>Tap the Share button in Safari.</li><li>Choose Add to Home Screen, then Add.</li><li>Close Safari and open Trip from the new icon.</li></ol><p class="callout">Download your trip only after opening it from the icon. Safari and the icon keep separate storage.</p></div>`;
+  if (installed()) getLocked().catch(() => {});
+  return h`<div class="hello">${glyph('torii')}<h1>Get your trip</h1><p class="lead">Download it once with your trip code. After that it works with no signal.</p><div class="btns"><button class="main" data-act="fetch">Download my trip</button><button data-act="import">Import trip file</button><button data-act="restore">Restore from backup</button></div>
     <p class="soft">${app.cached ? 'The app itself is ready to use with no signal.' : 'Storing the app for offline use. Stay online for a moment.'}</p></div>`;
 }
 function bar() { $('#bar').innerHTML = waiting ? h`<div class="callout">A new version is ready. Your data stays as it is. <button data-act="update">Update now</button></div>`.s : ''; }
@@ -102,6 +119,33 @@ const mark = (id, value) => {
   save('marks'); draw(); view.fresh = null;
   if (on && value === 'done') toast(`${findStop(id).s.title} stamped`);
 };
+/** Put an imported trip on the phone. True when it worked. */
+async function useTrip(got) {
+  const pack = got.app === 'trip-pack' ? got : null, data = pack ? pack.trip : got;
+  try {
+    if (pack) { await db.putPack(data, pack.files, pack.vouchers.map(v => ({ ...v, data: unb64(v.data) })), pack.photos.map(p => ({ ...p, data: unb64(p.data) }))); await media.load(); }
+    else await db.set('trip', data);
+  } catch { toast(FULL); return false; }
+  view.plan = data; refresh(); navigator.storage?.persist?.();
+  const ids = new Set(view.trip.days.flatMap(d => d.stops.map(s => s.id))), lost = Object.keys(state.marks).filter(id => !ids.has(id)).length;
+  draw(); toast(lost ? `Imported. ${lost} stamped stops are no longer in the plan.` : 'Your trip is ready');
+  return true;
+}
+async function openTrip(form, code) {
+  const line = form.querySelector('#getting'), button = form.querySelector('.main'), say = text => { delete line.dataset.on; line.textContent = text; };
+  button.disabled = true; line.textContent = 'Downloading'; line.dataset.on = '1';
+  try {
+    let bytes, got;
+    try { bytes = await getLocked(); } catch { return say('The download stopped. Check your connection and try again.'); }
+    say('Opening your trip');
+    try { got = await unlock(bytes, code); } catch { return say('That code does not open the trip. Check it and try again.'); }
+    const wrong = checkImport(got);
+    if (wrong) return say(wrong);
+    if (await useTrip(got)) { locked = null; db.set('code', code.trim()).catch(() => {}); if (dialog.open) dialog.close(); }
+    else say('Your trip was not saved.');
+  } finally { button.disabled = false; }
+}
+
 const actions = {
   done: id => mark(id, 'done'),
   skip: id => mark(id, 'skipped'),
@@ -146,18 +190,12 @@ const actions = {
   unspend: id => { const e = state.expenses.find(x => x.id === id); confirmBox('Delete this expense?', `${yen(e.jpy)}, ${e.note || e.category}, ${dayLabel(e.date)}.`, 'Delete expense', 'unspend2:' + id); },
   unspend2: id => { state.expenses = state.expenses.filter(e => e.id !== id); save('expenses'); dialog.close(); draw(); toast('Expense deleted'); },
   csv: () => give(`trip-expenses-${stampName()}.csv`, toCsv(state.expenses), 'text/csv'),
-  import: async () => {
-    const got = await readJson(checkImport);
-    if (!got) return;
-    const pack = got.app === 'trip-pack' ? got : null, data = pack ? pack.trip : got;
-    try {
-      if (pack) { await db.putPack(data, pack.files, pack.vouchers.map(v => ({ ...v, data: unb64(v.data) })), pack.photos.map(p => ({ ...p, data: unb64(p.data) }))); await media.load(); }
-      else await db.set('trip', data);
-    } catch { toast(FULL); return; }
-    view.plan = data; refresh(); navigator.storage?.persist?.();
-    const ids = new Set(view.trip.days.flatMap(d => d.stops.map(s => s.id))), lost = Object.keys(state.marks).filter(id => !ids.has(id)).length;
-    draw(); toast(lost ? `Imported. ${lost} stamped stops are no longer in the plan.` : 'Your trip is ready');
+  fetch: async () => {
+    getLocked().catch(() => {}); // a failed early download is tried again on submit
+    const code = await db.get('code').catch(() => '');
+    ask(h`<h2>Download my trip</h2><form data-form="fetch"><label class="field">Trip code<input name="code" value="${code}" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label><p id="getting" role="status">Paste the code. Dashes and spaces do not matter.</p><div class="btns"><button type="button" data-act="close">Cancel</button><button class="main">Open my trip</button></div></form>`);
   },
+  import: async () => { const got = await readJson(checkImport); if (got) await useTrip(got); },
   file: i => { const f = media.files[i]; return give(f.name, unb64(f.data), f.type); },
   backup: async () => {
     const list = await Promise.all(media.pics.map(async p => ({ ...p, data: await b64(p.data) })));
@@ -202,6 +240,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target)), { form, id } = e.target.dataset;
   if (form === 'book') { state.mine[id] = { time: f.time || '', seat: f.seat.trim(), code: f.code.trim() }; save('mine'); refresh(); toast('Booking saved'); draw(); openCard(id); return; }
+  if (form === 'fetch') { openTrip(e.target, f.code); return; }
   if (form === 'spend') {
     const jpy = Number(f.jpy.replace(/\D/g, ''));
     if (!jpy) { toast('Enter the amount in yen.'); return; }

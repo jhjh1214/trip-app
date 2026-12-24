@@ -153,3 +153,4 @@ dialog.full { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0;
 }
 @media (max-width: 340px) { h1 { font-size: 27px } .titlebar h1 { font-size: 23px } nav a { font-size: 12px } .ends b { font-size: 25px } .pass:not(.flight) .ends b { font-size: 15px } }
 @media (min-width: 700px) { .cover, .hero { border-radius: 6px } main:has(.cover) { padding-top: 16px } }
+.hello .btns .main { flex-basis: 100% }
