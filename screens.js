@@ -166,7 +166,7 @@ export const screens = {
 };
 
 const printCredit = d => { const art = view.trip.photos['print:' + d.date]; return art && h`<p class="credit">Picture at the top: ${art.shows}. ${art.by}.</p>`; };
-const dayNotes = d => h`${d.changes.length > 0 && fold('chg-' + d.date, `Changed from your handbook (${d.changes.length})`, h`<ul class="plain">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`)}<div class="btns">${editBtn('Edit this day', 'days', d.date)}<a class="btn small" href="#edit/stops/${d.date}">Edit the stops</a>${editBtn('Add a stop', 'stops', '', d.date)}</div>${printCredit(d)}`;
+const dayNotes = d => h`${d.changes.length > 0 && fold('chg-' + d.date, `Changed from your handbook (${d.changes.length})`, h`<ul class="plain chg">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`)}<div class="btns">${editBtn('Edit this day', 'days', d.date)}<a class="btn small" href="#edit/stops/${d.date}">Edit the stops</a>${editBtn('Add a stop', 'stops', '', d.date)}</div>${printCredit(d)}`;
 
 const MORE = {
   stamps: ['torii', 'Stamp book', () => { const all = view.trip.days.map(d => [d, d.stops.filter(s => state.marks[s.id] === 'done')]).filter(x => x[1].length); return all.length ? all.map(([d, list]) => h`<h2>${dayLabel(d.date, true)}</h2><ul class="book">${list.map(s => h`<li><a href="#stop/${s.id}">${stamp(s, d.date)}<span>${s.title}</span></a></li>`)}</ul>`) : h`<p class="lead">Press the circle beside a stop when you finish it. Each place leaves its own stamp here, like the stamp desks in Japanese stations.</p>`; }],

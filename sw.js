@@ -1,5 +1,5 @@
 // VERSION is written by tools/stamp.py from the contents of the files below.
-const VERSION = '485075ea4b';
+const VERSION = 'a73c5daff7';
 const ASSETS = ['./', './app.css', './app.js', './screens.js', './store.js', './html.js', './art.js', './logic.js', './edit.js', './editscreens.js', './money.js', './moneyscreens.js', './parts.js', './db.js', './manifest.webmanifest', './icons/180.png', './icons/192.png', './icons/512.png', './fonts/dela.woff2', './fonts/maru.woff2', './fonts/maru-bold.woff2', './fonts/OFL.txt', './art/asanoha.svg', './art/ichimatsu.svg', './art/ink.svg', './art/kasumi.svg', './art/seigaiha.svg', './art/shippo.svg', './art/yagasuri.svg'];
 const CACHE = 'trip-app-' + VERSION;
 
