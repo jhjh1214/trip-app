@@ -7,6 +7,16 @@ export function clock(iso, tz) {
   return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz }).format(new Date(iso));
 }
 
+/** The date on the wall at a place, as 2030-02-01. */
+export const localDate = (when, tz) => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: tz }).format(new Date(when));
+
+/** A date and a clock time at a place, as an absolute instant. */
+export function instant(date, time, tz) {
+  const show = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'medium', timeZone: tz }), want = Date.parse(`${date}T${time}:00Z`);
+  const off = ms => Date.parse(show.format(ms).replace(' ', 'T') + 'Z') - ms;
+  return new Date(want - off(want - off(want))).toISOString();
+}
+
 export function dayLabel(date, long) {
   const d = new Date(date + 'T00:00:00Z');
   return new Intl.DateTimeFormat('en-GB', { weekday: long ? 'long' : 'short', day: 'numeric', month: long ? 'long' : 'short', timeZone: 'UTC' }).format(d).replace(',', '');
@@ -91,12 +101,43 @@ export function leftOver(plan, state, pics) {
   };
 }
 
-/** The calendar file with what you did on this phone: booked cards lose their warnings and take the time on your ticket. */
+const icsText = v => String(v || '').replace(/([\\;,])/g, '\\$1').replace(/\n/g, '\\n');
+const icsTime = ms => new Date(ms).toISOString().replace(/[-:]|\.\d+/g, '');
+/** Calendar lines hold 75 bytes; longer ones go on after a line break and a space. */
+function icsFold(line) {
+  const out = [];
+  let cur = '', size = 0;
+  for (const ch of line) {
+    const n = new TextEncoder().encode(ch).length;
+    if (size + n > 73) { out.push(cur); cur = ' '; size = 1; }
+    cur += ch; size += n;
+  }
+  return [...out, cur].join('\r\n');
+}
+/** Calendar events for everything you changed or added in the app: {uid: event text, or '' when it has no alarm any more}. */
+function myEvents(trip, state, card) {
+  const list = new Map(), add = (uid, on, title, from, to, place, about, mins, say) => list.set(uid, !on ? '' : ['BEGIN:VEVENT', `UID:${uid}@trip.local`, `DTSTAMP:${icsTime(at(trip.made))}`, `DTSTART:${icsTime(from)}`, `DTEND:${icsTime(to)}`,
+    `SUMMARY:${icsText(title)}`, `LOCATION:${icsText(place)}`, `DESCRIPTION:${icsText(about)}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(say)}`, `TRIGGER:-PT${Math.max(0, mins)}M`, 'END:VALARM', 'END:VEVENT'].map(icsFold).join('\r\n') + '\r\n');
+  for (const s of trip.days.flatMap(d => d.stops)) if (s.touched) {
+    const c = card.get(s.card), start = at(s.start);
+    add(s.id, s.remind || c, (c && !c.booked ? 'NOT BOOKED YET: ' : '') + s.title, start, at(s.end) || start + 18e5, s.facts.addressJa?.v || s.ja, s.do, s.remind ? Math.round((start - at(s.remind.at)) / 60000) : 60, s.remind?.text || s.title);
+  }
+  for (const c of trip.wallet) if (c.touched) add(c.id + '-deadline', c.deadline && !c.booked, `Book by now: ${c.title}`, at(c.deadline) - 18e5, at(c.deadline), '', c.advice, 1440, `Book ${c.title} by tomorrow`);
+  for (const t of trip.todos || []) if (t.touched) add(t.id + '-todo', t.due && !(state.checks[t.id] ?? t.done), t.title, at(t.due) - 18e5, at(t.due), '', t.text, 60, t.title);
+  return list;
+}
+
+/** The calendar file with what you did on this phone: booked cards lose their warnings and take the time on your ticket,
+    and whatever you changed, added or removed in the plan is changed here too. */
 export function myCalendar(ics, trip, state) {
   const card = new Map(trip.wallet.map(c => [c.id, c])), stops = new Map(trip.days.flatMap(d => d.stops.map(s => [s.id, s])));
   const stampOf = (iso, tz) => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'medium', timeZone: tz }).format(new Date(iso)).replace(/[-:]/g, '').replace(' ', 'T');
-  return ics.replace(/BEGIN:VEVENT[\s\S]*?END:VEVENT\r\n/g, block => {
+  const mine = myEvents(trip, state, card), inFile = new Set(), gone = (list, id) => state.edits?.[list]?.[id]?.gone;
+  const kept = ics.replace(/BEGIN:VEVENT[\s\S]*?END:VEVENT\r\n/g, block => {
     const uid = /UID:(.*)@trip\.local/.exec(block)?.[1] || '', s = stops.get(uid), c = s?.card && card.get(s.card);
+    inFile.add(uid);
+    if (mine.has(uid)) return mine.get(uid);
+    if (gone('stops', uid) || (uid.endsWith('-deadline') && gone('wallet', uid.slice(0, -9))) || (uid.endsWith('-todo') && gone('todos', uid.slice(0, -5)))) return '';
     if (uid.endsWith('-deadline') && card.get(uid.slice(0, -9))?.booked) return '';
     if (uid.endsWith('-todo') && state.checks[uid.slice(0, -5)]) return '';
     if (!c?.mine) return block;
@@ -104,6 +145,7 @@ export function myCalendar(ics, trip, state) {
     put('DTSTART', s.start, s.tz); put('DTEND', s.end, s.tzEnd);
     return block.replace('SUMMARY:NOT BOOKED YET: ', 'SUMMARY:');
   });
+  return kept.replace(/END:VCALENDAR/, () => [...mine].filter(([uid]) => !inFile.has(uid)).map(x => x[1]).join('') + 'END:VCALENDAR');
 }
 
 /** Cards to show on a day: hotel cards for the whole stay, tickets on the days they are used. */
@@ -111,26 +153,28 @@ export const cardsOn = (wallet, date) => wallet.filter(c => c.days[0] <= date &&
 
 /** Everything with a clock attached, soonest first. Done, skipped and booked things drop out; overdue ones stay. */
 export function reminders(trip, state, now) {
-  const list = [], home = 'Asia/Kuala_Lumpur';
+  const list = [], home = trip.settings?.homeZone || 'Asia/Kuala_Lumpur';
   for (const d of trip.days) for (const s of d.stops) if (s.remind && !state.marks[s.id]) list.push({ id: 'r-' + s.id, at: at(s.remind.at), until: at(s.start), text: s.remind.text, stop: s.id, date: d.date, tz: s.tz });
   for (const c of trip.wallet) if (c.deadline && !c.booked) list.push({ id: 'd-' + c.id, at: at(c.deadline), until: at(c.days[0] + 'T15:00:00Z'), text: `Book ${c.title}`, card: c.id, tz: home, deadline: true });
   for (const t of trip.todos) if (t.due && !(state.checks[t.id] ?? t.done)) list.push({ id: 't-' + t.id, at: at(t.due), until: Infinity, text: t.title, todo: t.id, tz: home, deadline: true });
   return list.filter(r => r.until > now).sort((a, b) => a.at - b.at);
 }
 
-export const yen = n => '¥' + Math.round(n).toLocaleString('en-US');
-export const rm = n => 'RM' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** An amount with its symbol. The two everyday currencies come from the trip, see refresh() in app.js. */
+export const cash = (n, c) => { const s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: c.decimals, maximumFractionDigits: c.decimals }); return (n < 0 && /[1-9]/.test(s) ? '-' : '') + c.symbol + s; };
+export const signs = { home: { symbol: 'RM', decimals: 2 }, local: { symbol: '¥', decimals: 0 } };
+export const yen = n => cash(n, signs.local);
+export const rm = n => cash(n, signs.home);
 
 export function spent(expenses, date, category) {
   return expenses.filter(e => (!date || e.date === date) && (!category || e.category === category)).reduce((a, e) => a + e.myr, 0);
 }
 
-export function toCsv(expenses) {
+/** rows: [date, type, category, amount, currency, value at home, wallet, to, note] */
+export function toCsv(rows, home = 'MYR') {
   // A leading = + - @ would run as a formula when the file is opened in Excel.
   const cell = v => { const s = String(v ?? ''); return `"${(typeof v === 'string' && /^[=+\-@\t]/.test(s) ? "'" + s : s).replaceAll('"', '""')}"`; };
-  const rows = [...expenses].sort((a, b) => (a.date + a.at < b.date + b.at ? -1 : 1))
-    .map(e => [e.date, e.category, e.jpy, e.myr.toFixed(2), e.method, e.note]);
-  return '\uFEFF' + [['Date', 'Category', 'JPY', 'MYR', 'Payment', 'Note'], ...rows].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  return '\uFEFF' + [['Date', 'Type', 'Category', 'Amount', 'Currency', home, 'Wallet', 'To', 'Note'], ...rows].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
 export function checkTrip(t) {
@@ -162,7 +206,9 @@ export function checkImport(p) {
 export function checkBackup(b) {
   if (!b || b.app !== 'trip-backup' || b.format !== 2 || !b.state || typeof b.state !== 'object') return 'This file is not a backup from this app.';
   if (b.trip) { const bad = checkTrip(b.trip); if (bad) return bad; }
-  const e = b.state.expenses;
-  if (e && !(Array.isArray(e) && e.every(x => x && x.id && x.date && Number.isFinite(x.jpy) && Number.isFinite(x.myr)))) return 'The expenses in this backup are damaged.';
+  const { expenses, moves, edits } = b.state, plain = x => x && typeof x === 'object' && !Array.isArray(x), row = (x, ...n) => plain(x) && x.id && x.date && n.every(Number.isFinite);
+  if (expenses && !(Array.isArray(expenses) && expenses.every(x => row(x, x?.amount ?? x?.jpy, x?.myr)))) return 'The expenses in this backup are damaged.';
+  if (moves && !(Array.isArray(moves) && moves.every(x => row(x, x?.out, x?.in)))) return 'The money moves in this backup are damaged.';
+  if (edits && !(plain(edits) && Object.values(edits).every(l => plain(l) && Object.values(l).every(plain)))) return 'Your changes in this backup are damaged.';
   return '';
 }

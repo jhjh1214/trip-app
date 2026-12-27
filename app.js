@@ -1,14 +1,22 @@
 import { glyph } from './art.js';
 import * as db from './db.js';
+import { changes, edited, LISTS, readField, wrong } from './edit.js';
+import { editForm, original, toLocal } from './editscreens.js';
 import { h } from './html.js';
-import { checkBackup, checkImport, clock, dayLabel, pickDay, leftOver, myCalendar, rm, toCsv, unlock, withMine, yen } from './logic.js';
+import { checkBackup, checkImport, clock, dayLabel, instant, leftOver, myCalendar, rm, signs, toCsv, unlock, withMine } from './logic.js';
+import { amountOf, balance, convert, currency, toNumber } from './money.js';
+import { nameOf, purseSheet, show, today } from './moneyscreens.js';
 import { cardSheet, findStop, screens } from './screens.js';
 import { app, KEYS, media, state, view } from './store.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main'), dialog = $('#dialog');
-let waiting = null, updating = false, tapped = -1e4, last = { category: 'Food', method: 'Cash' };
-const refresh = () => { view.trip = view.plan && withMine(view.plan, state.mine); };
+let waiting = null, updating = false, tapped = -1e4, last = {};
+/** Build what you see: the trip file, your changes on top, then the times on your tickets. */
+const refresh = () => {
+  view.flat = view.plan && edited(view.plan, state.edits); view.trip = view.flat && withMine(view.flat, state.mine);
+  if (view.flat) for (const k of ['home', 'local']) signs[k] = currency(view.flat.money, view.flat.money[k]);
+};
 
 let saving = Promise.resolve();
 function save(key) {
@@ -37,8 +45,8 @@ function draw() {
   if (!view.trip) { main.innerHTML = welcome().s; return; }
   const focus = main.contains(document.activeElement) && document.activeElement.dataset, rail = main.querySelector('.rail')?.scrollLeft;
   if (here !== shown) places.set(shown, scrollY);
-  main.innerHTML = screens[key](arg).s;
-  $('#nav').innerHTML = h`${TABS.map(([k, t, g]) => h`<a href="#${k}" ${k === key || (key === 'stop' && k === 'days') ? h`aria-current="page"` : ''}>${glyph(g)}${t}</a>`)}`.s;
+  main.innerHTML = screens[key](arg, part).s;
+  $('#nav').innerHTML = h`${TABS.map(([k, t, g]) => h`<a href="#${k}" ${k === ({ stop: 'days', edit: 'more' }[key] || key) ? h`aria-current="page"` : ''}>${glyph(g)}${t}</a>`)}`.s;
   if (here !== shown) { const to = part && $('#' + CSS.escape(part)); if (to) to.scrollIntoView(); else scrollTo(0, shown.startsWith('stop/') ? places.get(here) || 0 : 0); if (shown) main.focus({ preventScroll: true }); shown = here; }
   else {
     if (rail && main.querySelector('.rail')) main.querySelector('.rail').scrollLeft = rail;
@@ -137,7 +145,7 @@ async function useTrip(got) {
     else await db.set('trip', data);
   } catch { toast(FULL); return false; }
   view.plan = data; refresh(); navigator.storage?.persist?.();
-  const left = leftOver(data, state, media.pics), lost = left.notes.length + left.bookings.length + left.pics.length;
+  const left = leftOver(view.flat, state, media.pics), lost = left.notes.length + left.bookings.length + left.pics.length;
   draw(); toast(lost ? 'Your trip is ready. Something you saved is no longer in the plan: see More, Trip file and backup.' : 'Your trip is ready');
   return true;
 }
@@ -188,19 +196,55 @@ const actions = {
   },
   unbook: id => confirmBox('Mark as not booked?', 'The number, seat and time you saved will be deleted.', 'Mark as not booked', 'unbook2:' + id),
   unbook2: id => { delete state.mine[id]; save('mine'); refresh(); dialog.close(); draw(); },
-  spend: id => {
-    const e = state.expenses.find(x => x.id === id), p = pickDay(view.trip.days, Date.now());
-    const today = p.phase === 'during' ? p.day.date : new Date().toLocaleDateString('en-CA');
-    const radios = (name, list, on) => list.map(x => h`<label><input type="radio" name="${name}" value="${x}" ${x === on ? 'checked' : ''}><span>${x}</span></label>`);
-    ask(h`<h2>${e ? 'Edit expense' : 'Add expense'}</h2><form data-form="spend" data-id="${id}"><label class="field amount">Yen<input name="jpy" inputmode="numeric" pattern="[0-9,]*" autocomplete="off" required value="${e?.jpy ?? ''}" autofocus></label><p class="num" id="myr">${rm(e?.myr || 0)}</p>
-      <fieldset class="pick"><legend>Category</legend>${radios('category', ['Food', 'Shopping', 'Transport', 'Attractions', 'Hotel', 'Other'], e?.category || last.category)}</fieldset>
-      <fieldset class="pick four"><legend>Paid with</legend>${radios('method', ['Cash', 'Suica', 'Wise', 'Card'], e?.method || last.method)}</fieldset>
-      <label class="field">Note<input name="note" value="${e?.note || ''}" autocomplete="off"></label><label class="field">Date<input type="date" name="date" value="${e?.date || today}" required></label>
+  spend: (id, { plan = '', stop = '', method = '' } = {}) => {
+    const e = state.expenses.find(x => x.id === id), t = view.trip, m = t.money, s = !e && stop && findStop(stop)?.s, want = !e && plan && t.cash.list.find(x => x.id === plan), old = e && amountOf(e);
+    const kind = k => m.categories.find(c => c.kinds.includes(k))?.id, cur = old?.cur || (want || s ? m.local : last.cur) || m.local, exact = e?.exact;
+    const on = { category: e?.category || (s && kind(s.kind)) || (want && kind('food')) || last.category || m.categories[0]?.id, method: e?.method || method || last.method || m.accounts[0]?.id };
+    const radios = (name, list) => { const all = !on[name] || list.some(x => x.id === on[name]) ? list : [...list, { id: on[name], name: on[name] }]; return all.map(x => h`<label><input type="radio" name="${name}" value="${x.id}" ${x.id === on[name] ? 'checked' : ''}><span>${x.name}</span></label>`); };
+    ask(h`<h2>${e ? 'Edit expense' : 'Add expense'}</h2><form data-form="spend" data-id="${id}" data-plan="${e?.plan || plan}" data-stop="${e?.stop || stop}"><div class="sumrow"><label class="field amount">Amount<input name="amount" inputmode="decimal" autocomplete="off" required value="${old ? Math.abs(old.amount) : want?.yen || s?.spend || ''}" autofocus></label>
+      <label class="field">Currency<select name="cur">${m.currencies.map(c => h`<option value="${c.id}" ${c.id === cur ? 'selected' : ''}>${c.symbol} ${c.name}</option>`)}</select></label></div><p class="num" id="myr"></p>
+      <fieldset class="pick"><legend>Category</legend>${radios('category', m.categories)}</fieldset><fieldset class="pick"><legend>Paid with</legend>${radios('method', m.accounts)}</fieldset>
+      <label class="field">Note<input name="note" value="${e?.note || want?.name || s?.title || ''}" autocomplete="off"></label><label class="field">Date<input type="date" name="date" value="${e?.date || today()}" required></label>
+      <label class="field" id="exact">Exact amount on your bank app, if you know it (${signs.home.symbol})<input name="exact" inputmode="decimal" autocomplete="off" value="${exact ? Math.abs(e.myr) : ''}"></label>
+      <label class="check"><input type="checkbox" name="back" ${old?.amount < 0 ? 'checked' : ''}><span>This is money back, like a refund</span></label>
       <div class="btns"><button type="button" data-act="close">Cancel</button><button class="main">Save expense</button></div>${e && h`<div class="btns"><button type="button" class="bad" data-act="unspend" data-id="${id}">Delete expense</button></div>`}</form>`);
+    worth();
   },
-  unspend: id => { const e = state.expenses.find(x => x.id === id); confirmBox('Delete this expense?', `${yen(e.jpy)}, ${e.note || e.category}, ${dayLabel(e.date)}.`, 'Delete expense', 'unspend2:' + id); },
+  unspend: id => { const e = state.expenses.find(x => x.id === id); confirmBox('Delete this expense?', `${show(amountOf(e).amount, amountOf(e).cur)}, ${e.note || nameOf('categories', e.category)}, ${dayLabel(e.date)}.`, 'Delete expense', 'unspend2:' + id); },
   unspend2: id => { state.expenses = state.expenses.filter(e => e.id !== id); save('expenses'); dialog.close(); draw(); toast('Expense deleted'); },
-  csv: () => give(`trip-expenses-${stampName()}.csv`, toCsv(state.expenses), 'text/csv'),
+  csv: () => {
+    const m = view.trip.money, cell = (id, list) => (id ? nameOf(list, id) : ''), purse = id => m.accounts.find(a => a.id === id);
+    const rows = [...state.expenses.map(e => { const { cur, amount } = amountOf(e); return [e.date, amount < 0 ? 'Money back' : 'Expense', cell(e.category, 'categories'), amount, cur, e.myr.toFixed(2), cell(e.method, 'accounts'), '', e.note, e.at]; }),
+      ...state.moves.map(x => [x.date, 'Move', '', x.out, purse(x.from)?.cur || purse(x.to)?.cur || '', (x.fee || 0).toFixed(2), cell(x.from, 'accounts') || 'Outside', cell(x.to, 'accounts') || 'Outside', [x.note, `arrived ${x.in} ${purse(x.to)?.cur || ''}`.trim(), x.fee && 'the home value is the fee'].filter(Boolean).join(', '), x.at])];
+    return give(`trip-money-${stampName()}.csv`, toCsv(rows.sort((a, b) => (a[0] + a[9] < b[0] + b[9] ? -1 : 1)).map(r => r.slice(0, 9)), m.home), 'text/csv');
+  },
+  filter: () => {},
+  purse: id => ask(purseSheet(view.trip.money.accounts.find(a => a.id === id)), 'full'),
+  planned: id => actions.spend(state.expenses.find(e => e.plan === id).id, {}),
+  move: (id, { plan = '', to = '' } = {}) => {
+    const m = state.moves.find(x => x.id === id), t = view.trip, list = t.money.accounts, want = t.cash.take.find(x => x.id === plan), first = test => list.find(test)?.id || '';
+    const into = m ? m.to : to || first(a => a.kind === 'cash' && a.cur === t.money.local) || list[0]?.id || '', from = m ? m.from : first(a => a.kind === 'bank' && a.id !== into);
+    const choose = (name, label, on, none) => h`<label class="field">${label}<select name="${name}">${list.map(a => h`<option value="${a.id}" ${a.id === on ? 'selected' : ''}>${a.name}</option>`)}<option value="" ${on ? '' : 'selected'}>${none}</option></select></label>`;
+    const symbol = signs.home.symbol;
+    ask(h`<h2>${m ? 'Edit this move' : 'Move money'}</h2><form data-form="move" data-id="${id}" data-plan="${m?.plan || plan}">${choose('from', 'From', from, 'Outside the app')}${choose('to', 'To', into, 'Outside the app')}
+      <label class="field"><span id="inunit">Amount that arrives</span><input name="in" inputmode="decimal" autocomplete="off" required value="${m?.in ?? want?.yen ?? ''}"></label><label class="field"><span id="outunit">Amount taken out</span><input name="out" inputmode="decimal" autocomplete="off" value="${m?.out ?? ''}"></label><p class="soft">Leave it empty to use your rate. Your bank app shows the exact amount.</p>
+      <label class="field">Fee, if any (${symbol})<input name="fee" inputmode="decimal" autocomplete="off" value="${m?.fee || ''}"></label><label class="field">Note<input name="note" value="${m?.note || want?.title || ''}" autocomplete="off"></label><label class="field">Date<input type="date" name="date" value="${m?.date || today()}" required></label>
+      <div class="btns"><button type="button" data-act="close">Cancel</button><button class="main">Save</button></div>${m && h`<div class="btns"><button type="button" class="bad" data-act="unmove" data-id="${id}">Delete this move</button></div>`}</form>`);
+    moveHints();
+  },
+  unmove: id => confirmBox('Delete this move?', 'The amounts go back to the wallets they came from.', 'Delete', 'unmove2:' + id),
+  unmove2: id => { state.moves = state.moves.filter(m => m.id !== id); save('moves'); dialog.close(); draw(); toast('Deleted'); },
+  edit: (id, { list, parent }) => ask(editForm(list, id, parent), 'full'),
+  remove: (id, { list }) => {
+    const why = inUse(list, id);
+    if (why) { toast(why, 8000); return; }
+    removing = { list, id };
+    confirmBox(`Remove this ${LISTS[list].one}?`, state.edits[list]?.[id]?.added ? 'You added this one, so it cannot be put back.' : 'You can put it back later: More, Edit everything.', 'Remove', 'remove2');
+  },
+  remove2: () => { const { list, id } = removing, l = state.edits[list] ||= {}; if (l[id]?.added) delete l[id]; else l[id] = { gone: true }; keepEdits('Removed'); },
+  putback: (id, { list }) => { delete state.edits[list][id]; keepEdits('Back to the trip file'); },
+  undoall: () => confirmBox('Undo all your changes?', 'Everything you changed, added or removed goes back to the trip file, also your wallets and budgets. Expenses, stamps, notes and bookings stay.', 'Undo all', 'undoall2'),
+  undoall2: () => { state.edits = {}; keepEdits('All changes undone'); },
   fetch: async () => {
     if (view.trip) locked = null; // always the newest one
     getLocked().catch(() => {}); // a failed early download is tried again on submit
@@ -240,34 +284,113 @@ document.addEventListener('click', e => {
   if (el.tagName === 'A') e.preventDefault();
   const [act, id] = el.dataset.act.split(':');
   if (act === 'done' && el.closest('.nowcard')) { if (e.timeStamp - tapped < 600) return; tapped = e.timeStamp; } // a double tap must not stamp the next stop
-  actions[act]?.(id ?? el.dataset.id);
+  actions[act]?.(id ?? el.dataset.id, el.dataset);
 });
 document.addEventListener('change', e => {
   const { act, id } = e.target.dataset;
   if (act === 'check') { state.checks[id] = e.target.checked; save('checks'); draw(); }
+  if (act === 'filter') { view.filter[id] = e.target.value; draw(); }
+  const form = e.target.closest('form')?.dataset.form;
+  if (form === 'move') moveHints();
+  if (form === 'spend') worth();
 });
 document.addEventListener('input', e => {
   const { act, id } = e.target.dataset;
   if (act === 'note') { if (e.target.value.trim()) state.notes[id] = e.target.value; else delete state.notes[id]; save('notes'); }
-  if (e.target.name === 'jpy') $('#myr').textContent = rm((Number(e.target.value.replace(/\D/g, '')) || 0) * view.trip.rate);
+  const form = e.target.closest('form')?.dataset.form;
+  if (form === 'spend') worth();
+  if (form === 'move') moveHints();
 });
 document.addEventListener('submit', e => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target)), { form, id } = e.target.dataset;
   if (form === 'book') { state.mine[id] = { time: f.time || '', seat: f.seat.trim(), code: f.code.trim() }; save('mine'); refresh(); toast('Booking saved'); draw(); openCard(id); return; }
   if (form === 'fetch') { openTrip(e.target, f.code); return; }
+  if (form === 'edit') { saveEdit(e.target); return; }
+  if (form === 'count') { saveCount(id, f); return; }
+  if (form === 'move') { saveMove(e.target.dataset, f); return; }
   if (form === 'spend') {
-    const jpy = Number(f.jpy.replace(/\D/g, ''));
-    if (!jpy) { toast('Enter the amount in yen.'); return; }
-    const old = state.expenses.find(x => x.id === id);
-    const x = { id: old?.id || crypto.randomUUID(), at: old?.at || new Date().toISOString(), date: f.date, jpy, myr: old?.jpy === jpy ? old.myr : Math.round(jpy * view.trip.rate * 100) / 100, category: f.category, method: f.method, note: f.note.trim() };
+    const m = view.trip.money, { plan, stop } = e.target.dataset, n = toNumber(f.amount), bill = f.cur === m.home ? '' : toNumber(f.exact), sign = f.back ? -1 : 1;
+    if (!(n > 0) || Number.isNaN(bill)) { toast('Check the amount. Use a plain number, like 1,234.50.'); return; }
+    const old = state.expenses.find(x => x.id === id), was = old && amountOf(old), kept = old && !old.exact && !bill && was.cur === f.cur && was.amount === n * sign; // a new rate must not change an old expense
+    const x = { id: old?.id || crypto.randomUUID(), at: old?.at || new Date().toISOString(), date: f.date, cur: f.cur, amount: n * sign, myr: kept ? old.myr : (bill || convert(m, n, f.cur, m.home)) * sign, ...(bill && { exact: true }), category: f.category || '', method: f.method || '', note: f.note.trim(), ...(plan && { plan }), ...(stop && { stop }) };
     state.expenses = old ? state.expenses.map(y => (y === old ? x : y)) : [...state.expenses, x];
-    last = { category: f.category, method: f.method }; save('expenses'); toast(`${yen(jpy)} saved`);
+    last = { category: x.category, method: x.method, cur: x.cur }; save('expenses'); toast(`${show(n, x.cur)} saved`);
   }
   dialog.close(); draw();
 });
 document.addEventListener('toggle', e => { const id = e.target.dataset?.id; if (id && e.target.tagName === 'DETAILS') e.target.open ? view.open.add(id) : view.open.delete(id); }, true);
 dialog.addEventListener('close', () => { view.pin = null; });
+
+// ---- money ----
+const wallet = id => view.trip.money.accounts.find(a => a.id === id);
+/** Show what an amount is worth at home while you type. */
+function worth() {
+  const f = Object.fromEntries(new FormData($('form[data-form=spend]'))), m = view.trip.money, n = toNumber(f.amount), exact = toNumber(f.exact), home = f.cur === m.home;
+  $('#exact').hidden = home;
+  $('#myr').textContent = home || Number.isNaN(n) ? '' : rm(exact > 0 ? exact : convert(m, n || 0, f.cur, m.home));
+}
+/** Name the currency of each side, and offer the amount at your rate. */
+function moveHints() {
+  const form = $('form[data-form=move]'), m = view.trip.money, from = wallet(form.from.value), to = wallet(form.to.value), a = from?.cur || to?.cur, b = to?.cur || from?.cur, n = toNumber(form.in.value);
+  const symbol = id => (id ? ` (${currency(m, id).symbol})` : '');
+  $('#inunit').textContent = 'Amount that arrives' + symbol(b); $('#outunit').textContent = 'Amount taken out' + symbol(a);
+  form.out.placeholder = n > 0 && a && b ? convert(m, n, b, a) : '';
+}
+function saveMove({ id, plan }, f) {
+  const m = view.trip.money, from = wallet(f.from), to = wallet(f.to), arrive = toNumber(f.in), fee = toNumber(f.fee), old = state.moves.find(x => x.id === id);
+  if (f.from === f.to) { toast('Choose two different places.'); return; }
+  const out = f.out.trim() ? toNumber(f.out) : convert(m, arrive, (to || from).cur, (from || to).cur);
+  if (!(arrive > 0) || !(out > 0) || Number.isNaN(fee)) { toast('Check the amounts. Use plain numbers, like 1,234.50.'); return; }
+  const x = { id: old?.id || crypto.randomUUID(), at: old?.at || new Date().toISOString(), date: f.date, from: f.from, to: f.to, out, in: arrive, fee: fee || 0, note: f.note.trim(), ...(plan && { plan }) };
+  state.moves = old ? state.moves.map(y => (y === old ? x : y)) : [...state.moves, x];
+  save('moves'); dialog.close(); draw(); toast(to ? `${show(arrive, to.cur)} is now in ${to.name}` : 'Saved');
+}
+/** You counted a wallet. The difference is either forgotten spending or a wrong start. */
+function saveCount(id, f) {
+  const a = wallet(id), m = view.trip.money, now = toNumber(f.now);
+  if (!(now >= 0)) { toast('Use a plain number, like 1,234.50.'); return; }
+  const gap = balance(m, a, state.expenses, state.moves) - now;
+  if (f.lost && gap > 0) {
+    state.expenses = [...state.expenses, { id: crypto.randomUUID(), at: new Date().toISOString(), date: today(), cur: a.cur, amount: Number(gap.toFixed(2)), myr: convert(m, gap, a.cur, m.home), category: view.trip.settings.fees, method: a.id, note: 'Not written down' }];
+    save('expenses');
+  } else if (gap) {
+    const l = state.edits.accounts ||= {};
+    l[id] = { ...l[id], start: Number(((a.start || 0) - gap).toFixed(2)) }; save('edits'); refresh();
+  } else if (!Number.isFinite(a.start)) { const l = state.edits.accounts ||= {}; l[id] = { ...l[id], start: 0 }; save('edits'); refresh(); }
+  dialog.close(); draw(); toast(`${a.name}: ${show(now, a.cur)}`);
+}
+
+// ---- your changes ----
+let removing = null;
+function keepEdits(text) {
+  for (const k of Object.keys(state.edits)) if (!Object.keys(state.edits[k]).length) delete state.edits[k];
+  save('edits'); refresh(); if (dialog.open) dialog.close(); draw(); toast(text);
+}
+/** Things that entries still point at must not disappear from under them. */
+function inUse(list, id) {
+  const m = view.trip.money, n = (a, word) => a.length > 0 && `${a.length} ${word}`;
+  const by = { accounts: () => [n(state.expenses.filter(e => e.method === id), 'expenses'), n(state.moves.filter(x => x.from === id || x.to === id), 'moves')],
+    categories: () => [n(state.expenses.filter(e => e.category === id), 'expenses'), n(view.trip.prepaid.filter(p => p.category === id), 'paid items'), view.trip.settings.fees === id && 'the trip settings'],
+    currencies: () => [(id === m.home || id === m.local) && 'the whole trip', n(m.accounts.filter(a => a.cur === id), 'wallets'), n(state.expenses.filter(e => amountOf(e).cur === id), 'expenses')] }[list]?.().filter(Boolean) || [];
+  return by.length > 0 && `Still used by ${by.join(' and ')}. Change those first, or rename this one.`;
+}
+function saveEdit(form) {
+  const { list, id, parent } = form.dataset, L = LISTS[list], fields = L.fields(view.flat), data = new FormData(form), mine = state.edits[list]?.[id], fresh = !id, file = !fresh && !mine?.added ? original(list, id, parent) : null, now = {};
+  for (const d of fields) {
+    const raw = String(data.get(d.key) ?? '').replace(/\r\n/g, '\n').trim(), was = file && readField(file, d);
+    let v = d.type === 'tick' ? data.has(d.key) : d.type === 'many' ? data.getAll(d.key) : ['number', 'home', 'local'].includes(d.type) || d.number ? toNumber(raw) : raw;
+    if (d.type === 'moment' && raw) v = instant(raw.slice(0, 10), raw.slice(11, 16), view.trip.settings.homeZone);
+    if (file && (d.type === 'moment' ? toLocal(was) === raw : typeof was === 'string' && was.trim() === v)) v = was; // the same value, only written differently
+    now[d.key] = v;
+  }
+  const bad = wrong(list, fields, now);
+  if (bad) { toast(bad); return; }
+  const l = state.edits[list] ||= {};
+  if (file) { const c = changes(fields, file, now); if (Object.keys(c).length) l[id] = c; else delete l[id]; }
+  else l[id || 'my-' + crypto.randomUUID()] = { added: true, ...(parent && { parent }), ...now };
+  keepEdits('Saved');
+}
 addEventListener('hashchange', () => { if (dialog.open) dialog.close(); draw(); });
 
 // Swipe between days. The arrow buttons do the same for anyone who cannot swipe.
@@ -290,8 +413,9 @@ async function offline() {
   setTimeout(() => { if (app.cached === null) { app.cached = false; redraw(); } }, 6000); // say nothing until we know
   if (!('serviceWorker' in navigator)) return;
   const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
-  const watch = w => w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) { waiting = w; bar(); } });
-  if (reg.waiting && navigator.serviceWorker.controller) { waiting = reg.waiting; bar(); }
+  const check = () => { if (reg.waiting && navigator.serviceWorker.controller) { waiting = reg.waiting; bar(); } };
+  const watch = w => w && w.addEventListener('statechange', () => { if (w.state === 'installed') setTimeout(check, 1000); }); // on the first visit Safari reports "installed" late, when nothing is waiting
+  check();
   watch(reg.installing);
   reg.addEventListener('updatefound', () => watch(reg.installing));
   const had = !!navigator.serviceWorker.controller;

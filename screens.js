@@ -1,17 +1,16 @@
 // Every screen as HTML. Reads shared state from store.js; changes nothing.
 import { glyph, kanjiDay, kanjiWeekday, motifOf, stamp } from './art.js';
+import { editPage } from './editscreens.js';
+import { countEdits } from './edit.js';
 import { h } from './html.js';
-import { at, cardsOn, clock, dayLabel, duration, leaveAt, leftOver, nowNext, pickDay, reminders, rm, skyAt, spent, yen } from './logic.js';
+import { at, cardsOn, clock, dayLabel, duration, leaveAt, leftOver, localDate, nowNext, pickDay, reminders, rm, signs, skyAt, yen } from './logic.js';
+import { moneyPage } from './moneyscreens.js';
+import { box, editBtn, fold, pair, sources, titled, web, yours } from './parts.js';
 import { app, media, state, view } from './store.js';
 
-export const web = (url, text) => /^https?:/.test(url) && h`<a href="${url}" target="_blank" rel="noopener noreferrer">${text} (needs data)</a>`;
-const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'source'; } };
-const sources = list => list?.length > 0 && fold('src-' + list[0], 'Where this was checked', h`<ul class="plain">${list.map(u => h`<li>${web(u, host(u))}</li>`)}</ul>`);
-export const fold = (id, title, body, isOpen) => h`<details class="fold" data-id="${id}" ${view.open.has(id) || isOpen ? 'open' : ''}><summary>${title}</summary><div>${body}</div></details>`;
-const pair = (k, v) => v && h`<div><dt>${k}</dt><dd>${v}</dd></div>`;
-const box = (id, text, on) => h`<label class="check"><input type="checkbox" data-act="check" data-id="${id}" ${on ? 'checked' : ''}><span>${text}</span></label>`;
 const span = s => clock(s.start, s.tz) + (s.end ? ` to ${clock(s.end, s.tzEnd)}` : '');
 export const findStop = id => { for (const d of view.trip.days) { const s = d.stops.find(x => x.id === id); if (s) return { d, s }; } return null; };
+const homeDay = when => dayLabel(localDate(when, view.trip.settings.homeZone));
 const dated = x => state.checks[x.id] ?? x.done;
 
 const image = (key, cls, w = 800, hgt = 500) => {
@@ -79,26 +78,26 @@ export function cardSheet(c) {
       ${c.address && h`<button data-act="driver" data-id="${c.id}">Show address</button>`}${c.phone && h`<a class="btn" href="tel:${c.phone}">${glyph('phone')} Call</a>`}
       ${papers.map((p, i) => h`<button data-act="shot" data-id="${p.id}">Full voucher${papers.length > 1 ? ` ${i + 1}` : ''}</button>`)}
       ${c.booked && h`<button data-act="addticket" data-id="${c.id}">${mine.length ? 'Add another picture' : 'Add QR or ticket picture'}</button>`}</div>
-    ${!c.booked && h`<div class="callout"><p><b>${c.deadline ? `Book by ${dayLabel(c.deadline.slice(0, 10))}, ${clock(c.deadline, 'Asia/Kuala_Lumpur')} Malaysia time` : 'Book this soon'}</b></p><p>${c.advice}</p><p>${web(c.link, 'Open the booking site')}</p><button class="main" data-act="book" data-id="${c.id}">I booked it</button></div>`}
+    ${!c.booked && h`<div class="callout"><p><b>${c.deadline ? `Book by ${homeDay(c.deadline)}, ${clock(c.deadline, view.trip.settings.homeZone)} ${view.trip.settings.homeName} time` : 'Book this soon'}</b></p><p>${c.advice}</p><p>${web(c.link, 'Open the booking site')}</p><button class="main" data-act="book" data-id="${c.id}">I booked it</button></div>`}
     ${c.how && h`<h3>How to use it</h3><p>${c.how}</p>`}${c.more?.length > 0 && h`<dl>${c.more.map(x => pair(x.k, x.v))}</dl>`}
-    ${c.mine && h`<div class="btns"><button data-act="book" data-id="${c.id}">Edit booking</button><button data-act="unbook" data-id="${c.id}">Mark as not booked</button></div>`}${sources(c.src)}</div>`;
+    ${c.mine && h`<div class="btns"><button data-act="book" data-id="${c.id}">Edit booking</button><button data-act="unbook" data-id="${c.id}">Mark as not booked</button></div>`}<div class="btns">${editBtn('Edit this card', 'wallet', c.id)}</div>${yours(c)}${sources(c.src)}</div>`;
 }
 
 // ---- one route, drawn like a line map ----
 const routeCard = r => h`<section class="route"><h3>${glyph(MODE[r.mode] || 'walk')}<span>${r.from} to ${r.to}</span></h3>
   ${r.line && h`<p class="service">${r.code && h`<b class="code">${r.code}</b>`} ${r.line}${r.direction && `, toward ${r.direction}`}</p>`}
   <p class="big num">${[r.depart && `${r.depart}${r.arrive ? ` to ${r.arrive}` : ''}`, r.mins && `${r.mins} min`, r.fare ? yen(r.fare) : ''].filter(Boolean).join(', ')}</p>
-  <ol class="steps">${r.steps.map(x => h`<li>${x}</li>`)}</ol>
+  <ol class="steps">${r.steps.map(x => h`<li>${x}</li>`)}</ol>${yours(r)}
   ${r.signs && h`<p class="signs"><i>Look for</i><span lang="ja">${r.signs}</span></p>`}
   <dl>${pair('How often', r.every)}${pair('Platform', r.platform)}${pair('Exit', r.exit)}${pair('With your suitcase', r.luggage)}${pair('If you miss it', r.missed)}</dl>${sources(r.src)}</section>`;
 const MEAL = { cafe: 'Cafés nearby', breakfast: 'Breakfast choices', lunch: 'Lunch choices', dinner: 'Dinner choices', snack: 'Snacks nearby' };
 /** "From 640" becomes "From ¥640", "1,000 to 2,000" becomes "¥1,000 to 2,000". */
-const yenText = s => s && (/^[¥\d]/.test(s) ? '¥' + s.replace(/^¥/, '') : s.replace(/(?<![¥\d,])\d[\d,]{2,}/, '¥$&'));
+const yenText = s => s && (/^[¥\d]/.test(s) ? signs.local.symbol + s.replace(/^¥/, '') : s.replace(/(?<![¥\d,])\d[\d,]{2,}/, x => signs.local.symbol + x));
 /** Can one person eat here? "ask" and "none" mean it could not be proven. */
 const alone = x => x && (x.s === 'none' ? h`<p class="forone none">No rule against one person found.</p>` : x.s === 'ask'
   ? h`<p class="forone ask"><b>Ask first: is one person OK?</b><span lang="ja">一人ですが、いいですか？</span></p>`
   : h`<p class="forone"><b>${x.s === 'ok' ? 'Good for one' : 'For one, but note'}</b>${x.v}</p>`);
-const eat = o => h`<li><div class="eathead"><h4>${o.name}</h4>${o.rating && h`<span class="score"><b>${o.rating}</b> ${o.by}</span>`}</div>${o.ja && h`<p lang="ja">${o.ja}</p>`}<p>${o.why}</p>${alone(o.solo)}
+const eat = o => h`<li><div class="eathead"><h4>${o.name}</h4>${o.rating && h`<span class="score"><b>${o.rating}</b> ${o.by}</span>`}</div>${o.ja && h`<p lang="ja">${o.ja}</p>`}<p>${o.why}</p>${yours(o)}${alone(o.solo)}
   <p class="facts">${[o.kind, yenText(o.price), o.walk].filter(Boolean).map(x => h`<span>${x}</span>`)}</p><dl>${pair('Open', o.hours)}${pair('Closed', o.closed)}${pair('Paying', o.payment)}${pair('Address', o.address && h`<span lang="ja">${o.address}</span>`)}</dl>
   <p>${web(o.map, 'Map')}</p>${sources([...o.src, ...(o.solo?.src || []).filter(u => !o.src.includes(u))])}</li>`;
 const FACT = { hours: 'Open', price: 'Price', payment: 'Paying', access: 'Getting in', rule: 'Rules', tip: 'Good to know', addressJa: 'Address' };
@@ -113,16 +112,18 @@ function stopPage(id) {
     <p class="date">${span(s)}</p><h1>${s.title}</h1>${s.ja && h`<button class="jabtn" data-act="big" data-id="${s.id}" aria-label="Show the Japanese name full screen"><span lang="ja">${s.ja}</span></button>`}
     <p class="lead">${s.do}</p>${go && h`<p class="callout">${go.ride ? h`Your ${go.ride} leaves at <b>${clock(go.at, s.tz)}</b>.` : h`<b>Leave by ${clock(go.at, s.tz)}</b> to arrive on time.`}</p>`}
     <div class="btns"><button class="${mark === 'done' ? '' : 'main'}" data-act="done" data-id="${s.id}">${mark === 'done' ? 'Remove stamp' : 'Stamp as done'}</button><button data-act="skip" data-id="${s.id}">${mark === 'skipped' ? 'Undo skip' : 'Skip'}</button></div>
+    <div class="btns"><button data-act="spend" data-id="" data-stop="${s.id}">Add expense</button>${editBtn('Edit stop', 'stops', s.id, d.date)}</div>${yours(s)}
     ${card && h`<h2>Your ${KINDNAME[card.kind].toLowerCase()}</h2>${pass(card)}`}
     ${Object.keys(s.facts).length > 0 && h`<dl class="sheet">${Object.entries(FACT).map(([k, label]) => s.facts[k] && pair(label, k === 'addressJa' ? h`<span lang="ja">${s.facts[k].v}</span>` : s.facts[k].v))}${s.spend > 0 && pair('Budget here', `${yen(s.spend)} (${rm(s.spend * view.trip.rate)})`)}</dl>`}
     ${s.routes?.length > 0 && h`<h2 id="way">How to get here</h2>${s.routes.map(routeCard)}`}
     ${(s.meals || []).map(m => h`<h2>${MEAL[m.slot] || 'Places to eat'}</h2><ul class="eats">${m.options.map(eat)}</ul>`)}
+    <div class="btns"><a class="btn small" href="#edit/routes/${s.id}">Edit routes</a><a class="btn small" href="#edit/meals/${s.id}">Edit places to eat</a></div>
     ${story && h`<h2>The story</h2><p>${story.story}</p>${story.notice && h`<p class="callout"><b>Look for:</b> ${story.notice}</p>`}${sources(story.src)}`}
     <label class="field">Your note<textarea rows="3" data-act="note" data-id="${s.id}">${state.notes[s.id] || ''}</textarea></label>
     <p class="links">${web(s.map, 'Open in Maps')}</p>${sources(urls)}</div>`;
 }
 
-const remindRow = (r, now) => h`<li><a href="${r.stop ? `#stop/${r.stop}` : r.card ? '#wallet' : '#more/todo'}"><span class="t">${r.at <= now && !r.deadline ? 'Now' : r.deadline ? dayLabel(new Date(r.at + 8 * 36e5).toISOString().slice(0, 10)) : clock(r.at, r.tz)}</span><span>${r.text}</span><span class="in">${r.at > now ? `in ${duration(r.at - now)}` : r.deadline ? 'Overdue' : ''}</span></a></li>`;
+const remindRow = (r, now) => h`<li><a href="${r.stop ? `#stop/${r.stop}` : r.card ? '#wallet' : '#more/todo'}"><span class="t">${r.at <= now && !r.deadline ? 'Now' : r.deadline ? homeDay(r.at) : clock(r.at, r.tz)}</span><span>${r.text}</span><span class="in">${r.at > now ? `in ${duration(r.at - now)}` : r.deadline ? 'Overdue' : ''}</span></a></li>`;
 
 export const screens = {
   today() {
@@ -151,46 +152,37 @@ export const screens = {
   wallet() {
     const today = pickDay(view.trip.days, Date.now()), date = today.phase === 'during' ? today.day.date : '', all = view.trip.wallet;
     const near = date ? all.filter(c => c.booked && c.days[0] <= date && date <= c.days[1]) : [], wait = all.filter(c => !c.booked).sort((a, b) => ((a.deadline || a.days[0]) < (b.deadline || b.days[0]) ? -1 : 1)), rest = all.filter(c => c.booked && !near.includes(c) && !(date && c.days[1] < date)), used = all.filter(c => c.booked && date && c.days[1] < date);
-    return h`<h1>Wallet</h1><p class="lead">Stored only on this phone. Works with no signal.</p>${near.length > 0 && h`<h2>For today</h2><div class="stack open">${near.map(c => pass(c))}</div>`}
+    return h`${titled('Wallet', 'wallet')}<p class="lead">Stored only on this phone. Works with no signal.</p>${near.length > 0 && h`<h2>For today</h2><div class="stack open">${near.map(c => pass(c))}</div>`}
       ${wait.length > 0 && h`<h2>Still to book</h2><div class="stack open">${wait.map(c => pass(c))}</div>`}${rest.length > 0 && h`<h2>${near.length ? 'Later' : 'Ready to use'}</h2><div class="stack">${rest.map(c => pass(c))}</div>`}${used.length > 0 && fold('used', `Used (${used.length})`, h`<div class="stack">${used.map(c => pass(c))}</div>`)}`;
   },
   stop: stopPage,
-  money() {
-    const p = pickDay(view.trip.days, Date.now()), d = p.day, list = state.expenses;
-    const meter = (name, goal) => { const x = spent(list, d.date, name); return h`<p class="row"><span>${name}</span><span class="num">${rm(x)}${goal ? ` of ${rm(goal)}` : ''}</span></p>${goal && h`<progress class="${x > goal ? 'over' : ''}" max="${goal}" value="${Math.min(x, goal)}" aria-label="${name} spent"></progress>`}`; };
-    const dates = [...new Set(list.map(e => e.date))].sort().reverse();
-    return h`<h1>Money</h1><p class="total num">${rm(spent(list))}</p><p class="soft">spent on this trip so far</p><button class="main wide" data-act="spend" data-id="">Add expense</button>
-      <h2>${dayLabel(d.date, true)}</h2><div class="panel">${meter('Food', d.food)}${meter('Shopping', d.shopping)}<p class="row"><b>All spending</b><b class="num">${rm(spent(list, d.date))}</b></p></div>
-      <h2>Your expenses</h2>${dates.length ? dates.map(x => fold('e-' + x, `${dayLabel(x)}, ${rm(spent(list, x))}`, h`<ul class="menu">${list.filter(e => e.date === x).map(e => h`<li><a href="#money" data-act="spend" data-id="${e.id}"><span>${e.note || e.category}, ${e.method}</span><span class="num">${yen(e.jpy)}</span></a></li>`)}</ul>`, x === d.date)) : h`<p class="empty">Nothing yet. Add your first expense above.</p>`}
-      ${list.length > 0 && h`<div class="btns"><button data-act="csv">Export as CSV</button></div>`}
-      <h2>Plan</h2>${fold('budget', 'Budget by category', view.trip.budget.map(b => h`<p class="row"><span>${b.name}</span><span class="num">${rm(b.myr)}</span></p>`))}${fold('prepaid', 'Paid before the trip', view.trip.prepaid.filter(e => e.myr !== null).map(e => h`<p class="row"><span>${e.item}</span><span class="num">${rm(e.myr)}</span></p>`))}
-      <p class="soft">¥1,000 is ${rm(1000 * view.trip.rate)} at your Wise rate.</p>`;
-  },
+  money: moneyPage,
+  edit: editPage,
   more(page) {
     const P = MORE[page];
-    if (P) return h`<a class="btn backbtn" href="#more">${glyph('back')} More</a><h1>${P[1]}</h1>${P[2]()}`;
-    return h`<h1>More</h1><ul class="tiles">${Object.entries(MORE).map(([k, v]) => h`<li><a href="#more/${k}">${glyph(v[0])}<span>${v[1]}</span></a></li>`)}</ul>`;
+    if (P) return h`<a class="btn backbtn" href="#more">${glyph('back')} More</a>${titled(P[1], P[3])}${P[2]()}`;
+    return h`<h1>More</h1><ul class="tiles"><li><a href="#edit">${glyph('menu')}<span>Edit everything</span></a></li>${Object.entries(MORE).map(([k, v]) => h`<li><a href="#more/${k}">${glyph(v[0])}<span>${v[1]}</span></a></li>`)}</ul>`;
   },
 };
 
 const printCredit = d => { const art = view.trip.photos['print:' + d.date]; return art && h`<p class="credit">Picture at the top: ${art.shows}. ${art.by}.</p>`; };
-const dayNotes = d => h`${d.changes.length > 0 && fold('chg-' + d.date, `Changed from your handbook (${d.changes.length})`, h`<ul class="plain">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`)}${printCredit(d)}`;
+const dayNotes = d => h`${d.changes.length > 0 && fold('chg-' + d.date, `Changed from your handbook (${d.changes.length})`, h`<ul class="plain">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`)}<div class="btns">${editBtn('Edit this day', 'days', d.date)}<a class="btn small" href="#edit/stops/${d.date}">Edit the stops</a>${editBtn('Add a stop', 'stops', '', d.date)}</div>${printCredit(d)}`;
 
 const MORE = {
   stamps: ['torii', 'Stamp book', () => { const all = view.trip.days.map(d => [d, d.stops.filter(s => state.marks[s.id] === 'done')]).filter(x => x[1].length); return all.length ? all.map(([d, list]) => h`<h2>${dayLabel(d.date, true)}</h2><ul class="book">${list.map(s => h`<li><a href="#stop/${s.id}">${stamp(s, d.date)}<span>${s.title}</span></a></li>`)}</ul>`) : h`<p class="lead">Press the circle beside a stop when you finish it. Each place leaves its own stamp here, like the stamp desks in Japanese stations.</p>`; }],
-  sos: ['bell', 'Emergency', () => h`<ul class="list">${view.trip.sos.map(s => { const tel = /^\+?[\d-]{3,}$/.test(s.contact); return h`<li class="panel"><h3>${s.title}</h3>${tel ? h`<a class="sos" href="tel:${s.contact.replace(/-/g, '')}">${s.contact}</a>` : h`<p><b>${s.contact}</b></p>`}<p>${s.action}</p></li>`; })}</ul>`],
-  phrases: ['lantern', 'Say it in Japanese', () => h`<p class="lead">Tap one to show it full screen.</p><ul class="menu">${view.trip.phrases.map((p, i) => h`<li><button class="phraserow" data-act="phrase" data-id="${i}"><span>${p.en}</span><b lang="ja">${p.ja}</b><i>${p.romaji}</i></button></li>`)}</ul>`],
-  todo: ['tick', 'Before you go', () => h`<div class="panel">${[...view.trip.todos].sort((a, b) => ((a.due || '9') < (b.due || '9') ? -1 : 1)).map(t => box(t.id, h`<b>${t.title}</b>${t.due && h`<span class="flag">by ${dayLabel(new Date(at(t.due) + 8 * 36e5).toISOString().slice(0, 10))}</span>`}<br>${t.text}`, dated(t)))}</div><ul class="plain">${view.trip.todos.filter(t => t.link).map(t => h`<li>${web(t.link, t.title)}</li>`)}</ul>`],
+  sos: ['bell', 'Emergency', () => h`<ul class="list">${view.trip.sos.map(s => { const tel = /^\+?[\d-]{3,}$/.test(s.contact); return h`<li class="panel"><h3>${s.title}</h3>${tel ? h`<a class="sos" href="tel:${s.contact.replace(/-/g, '')}">${s.contact}</a>` : h`<p><b>${s.contact}</b></p>`}<p>${s.action}</p></li>`; })}</ul>`, 'sos'],
+  phrases: ['lantern', 'Say it in Japanese', () => h`<p class="lead">Tap one to show it full screen.</p><ul class="menu">${view.trip.phrases.map((p, i) => h`<li><button class="phraserow" data-act="phrase" data-id="${i}"><span>${p.en}</span><b lang="ja">${p.ja}</b><i>${p.romaji}</i></button></li>`)}</ul>`, 'phrases'],
+  todo: ['tick', 'Before you go', () => h`<div class="panel">${[...view.trip.todos].sort((a, b) => ((a.due || '9') < (b.due || '9') ? -1 : 1)).map(t => box(t.id, h`<b>${t.title}</b>${t.due && h`<span class="flag">by ${homeDay(t.due)}</span>`}<br>${t.text}`, dated(t)))}</div><ul class="plain">${view.trip.todos.filter(t => t.link).map(t => h`<li>${web(t.link, t.title)}</li>`)}</ul>`, 'todos'],
   remind: ['days', 'Reminders', () => { const now = Date.now(); return h`<p class="lead">For alerts on your lock screen, add them to the iPhone calendar. They then work with no signal. Your bookings and ticket times are used. If you book something later, delete the old calendar and add it again.</p>${media.files.some(f => f.type === 'text/calendar') && h`<button class="main wide" data-act="file" data-id="${media.files.findIndex(f => f.type === 'text/calendar')}">Add reminders to calendar</button>`}<ul class="rem">${reminders(view.trip, state, now).slice(0, 60).map(r => h`${remindRow(r, now)}`)}</ul>`; }],
-  packing: ['bag', 'Packing', () => [...new Set(view.trip.pack.map(p => p.group))].map(g => h`<h2>${g}</h2><div class="panel">${view.trip.pack.filter(p => p.group === g).map(p => box(p.id, h`${p.text}${p.notes && h`<br><span class="soft">${p.notes}</span>`}`, state.checks[p.id]))}</div>`)],
-  shopping: ['yen', 'Shopping list', () => h`<div class="panel">${view.trip.shop.map(s => box(s.id, h`<b>${s.item}</b>${s.myr ? `, ${rm(s.myr)}` : ''}<br>${dayLabel(s.date)}, ${s.city}`, state.checks[s.id]))}</div>`],
-  tax: ['star', 'Tax refund', () => h`<ol class="steps">${view.trip.tax.map(t => h`<li><b>${t.when}</b><br>${t.action}</li>`)}</ol>${sources([...new Set(view.trip.tax.flatMap(t => t.src))])}`],
-  passes: ['train', 'Passes: buy or skip', () => h`<ul class="list">${view.trip.passes.map(p => h`<li class="panel"><h3>${p.name}</h3><p><span class="flag ${p.verdict === 'buy' ? 'ok' : ''}">${p.verdict === 'buy' ? 'Buy' : 'Skip'}</span> ${p.price ? yen(p.price) : ''}</p><p>${p.why}</p><p class="soft">${p.where}</p></li>`)}</ul>`],
-  notes: ['pin', 'Good to know', () => view.trip.notes.map((n, i) => fold('n-' + i, n.topic, h`<p>${n.text}</p>${sources(n.src)}`))],
-  stories: ['pagoda', 'Place stories', () => Object.entries(view.trip.stories).map(([k, p]) => fold('y-' + k, p.name || k, h`<p>${p.story}</p>${p.notice && h`<p class="callout"><b>Look for:</b> ${p.notice}</p>`}${sources(p.src)}`))],
-  data: ['wallet', 'Trip file and backup', () => { const left = leftOver(view.plan, state, media.pics); return h`<div class="panel"><h3>Trip file</h3><p>Made ${new Date(view.trip.made).toLocaleString('en-GB')}. A new file keeps your stamps, notes, bookings and expenses.</p><div class="btns"><button data-act="fetch">Download the newest trip</button><button data-act="import">Import trip file</button></div></div>
+  packing: ['bag', 'Packing', () => [...new Set(view.trip.pack.map(p => p.group))].map(g => h`<h2>${g}</h2><div class="panel">${view.trip.pack.filter(p => p.group === g).map(p => box(p.id, h`${p.text}${p.notes && h`<br><span class="soft">${p.notes}</span>`}`, state.checks[p.id]))}</div>`), 'pack'],
+  shopping: ['yen', 'Shopping list', () => h`<div class="panel">${view.trip.shop.map(s => box(s.id, h`<b>${s.item}</b>${s.myr ? `, ${rm(s.myr)}` : ''}<br>${[s.date && dayLabel(s.date), s.city].filter(Boolean).join(', ')}`, state.checks[s.id]))}</div>`, 'shop'],
+  tax: ['star', 'Tax refund', () => h`<ol class="steps">${view.trip.tax.map(t => h`<li><b>${t.when}</b><br>${t.action}</li>`)}</ol>${sources([...new Set(view.trip.tax.flatMap(t => t.src))])}`, 'tax'],
+  passes: ['train', 'Passes: buy or skip', () => h`<ul class="list">${view.trip.passes.map(p => h`<li class="panel"><h3>${p.name}</h3><p><span class="flag ${p.verdict === 'buy' ? 'ok' : ''}">${p.verdict === 'buy' ? 'Buy' : 'Skip'}</span> ${p.price ? yen(p.price) : ''}</p><p>${p.why}</p><p class="soft">${p.where}</p></li>`)}</ul>`, 'passes'],
+  notes: ['pin', 'Good to know', () => view.trip.notes.map((n, i) => fold('n-' + i, n.topic, h`<p>${n.text}</p>${sources(n.src)}`)), 'notes'],
+  stories: ['pagoda', 'Place stories', () => Object.entries(view.trip.stories).map(([k, p]) => fold('y-' + k, p.name || k, h`<p>${p.story}</p>${p.notice && h`<p class="callout"><b>Look for:</b> ${p.notice}</p>`}${sources(p.src)}`)), 'stories'],
+  data: ['wallet', 'Trip file and backup', () => { const left = leftOver(view.flat, state, media.pics); return h`<div class="panel"><h3>Trip file</h3><p>Made ${new Date(view.trip.made).toLocaleString('en-GB')}. A new file keeps your stamps, notes, bookings, money and changes.</p><div class="btns"><button data-act="fetch">Download the newest trip</button><button data-act="import">Import trip file</button></div></div>
     ${left.notes.length + left.bookings.length + left.pics.length > 0 && h`<div class="panel"><h3>No longer in the plan</h3><p>You saved these for places that the newest trip file does not have.</p><ul class="plain">${left.bookings.map(b => h`<li>Booking ${[b.code, b.seat, b.time].filter(Boolean).join(', ')}</li>`)}${left.notes.map(n => h`<li>${n}</li>`)}</ul>${left.pics.map(p => h`<figure class="scan"><img src="${media.url(p)}" alt="Your saved ticket"></figure>`)}</div>`}
-    ${media.files.length > 0 && h`<div class="panel"><h3>Calendar and printable copy</h3><div class="btns">${media.files.map((f, i) => h`<button data-act="file" data-id="${i}">${f.type === 'text/calendar' ? 'Share calendar' : 'Share PDF'}</button>`)}</div></div>`}
-    <div class="panel"><h3>Backup</h3><p>Saves your stamps, notes, expenses, bookings and ticket pictures. Keep it private.</p><div class="btns"><button class="main" data-act="backup">Save a backup</button><button data-act="restore">Restore from backup</button></div></div>
+    ${media.files.length > 0 && h`<div class="panel"><h3>Calendar and printable copy</h3><div class="btns">${media.files.map((f, i) => h`<button data-act="file" data-id="${i}">${f.type === 'text/calendar' ? 'Share calendar' : 'Share PDF'}</button>`)}</div>${countEdits(state.edits) > 0 && h`<p class="soft">The calendar includes your changes. The PDF shows the plan from the trip file.</p>`}</div>`}
+    <div class="panel"><h3>Backup</h3><p>Saves your stamps, notes, money, bookings, changes and ticket pictures. Keep it private.</p><div class="btns"><button class="main" data-act="backup">Save a backup</button><button data-act="restore">Restore from backup</button></div></div>
     <div class="panel"><h3>This app</h3><p>${app.cached ? 'Ready to use with no signal.' : 'Not stored for offline use yet. Open it once with internet.'}<br>Version ${app.version || 'unknown'}</p><p id="persist"></p><p class="soft">Fonts: Dela Gothic One and Zen Maru Gothic, SIL Open Font License.</p></div>`; }],
 };
