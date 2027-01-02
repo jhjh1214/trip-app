@@ -152,6 +152,22 @@ export function myCalendar(ics, trip, state) {
 /** Cards to show on a day: hotel cards for the whole stay, tickets on the days they are used. */
 export const cardsOn = (wallet, date) => wallet.filter(c => c.days[0] <= date && date <= c.days[1]);
 
+/** One day of the workbook next to the plan as it is now, your own edits included: [{kind, was, now, from, to}].
+    kind: same, time, name, new, in (from another day), out (to another day) or gone. was and now are {time, title}; from and to are dates. */
+export function against(trip, d) {
+  const was = new Map(trip.days.flatMap(x => (x.was || []).map(s => [s.id, { ...s, date: x.date }]))), now = new Map(trip.days.flatMap(x => x.stops.map(s => [s.id, x.date])));
+  const rows = d.stops.map(s => {
+    const o = was.get(s.id), n = { time: s.start ? clock(s.start, s.tz) : '', title: s.title }, row = { id: s.id, was: o && { time: o.time, title: o.title }, now: n };
+    return !o ? { ...row, kind: 'new' } : o.date !== d.date ? { ...row, kind: 'in', from: o.date } : { ...row, kind: o.time !== n.time ? 'time' : o.title !== n.title ? 'name' : 'same' };
+  });
+  let before = ''; // what left this day stands where it was in the workbook
+  for (const o of d.was || []) {
+    if (!rows.some(r => r.id === o.id)) rows.splice(rows.findIndex(r => r.id === before) + 1, 0, { id: o.id, was: { time: o.time, title: o.title }, now: null, ...(now.has(o.id) ? { kind: 'out', to: now.get(o.id) } : { kind: 'gone' }) });
+    before = o.id;
+  }
+  return rows;
+}
+
 /** Everything with a clock attached, soonest first. Done, skipped and booked things drop out; overdue ones stay. */
 export function reminders(trip, state, now) {
   const list = [], home = trip.settings?.homeZone || 'Asia/Kuala_Lumpur';

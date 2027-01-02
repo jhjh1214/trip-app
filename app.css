@@ -33,6 +33,8 @@ h3 { font: 700 19px/1.3 var(--body); margin: 18px 0 4px } h4 { font: 700 18px/1.
 p + p { margin-top: 6px } b, strong { font-weight: 700 } i { font-style: normal }
 a { color: var(--blue); text-underline-offset: 3px }
 .chg li { white-space: pre-line; } /* one change on each line */
+.excel { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 12px 0 22px; text-align: left } .excel td, .excel thead th { width: 50%; padding: 4px 10px 12px 0; vertical-align: top; overflow-wrap: anywhere } .excel tbody th { padding: 10px 0 2px; border-top: 1px solid var(--rule) }
+.excel td + td, .excel thead th + th { padding-left: 10px } .excel .k-gone td:first-child, .excel .k-out td:first-child { text-decoration: line-through } .excel .k-new .flag, .excel .k-in .flag { background: var(--ok); color: var(--on) } .excel .k-gone .flag, .excel .k-out .flag { background: var(--warn); color: var(--warn-ink) }
 .links a, .eats p > a, .plain a, .callout p > a { display: inline-flex; align-items: center; min-height: 44px }
 ul, ol { padding: 0; list-style: none }
 .plain { padding-left: 20px; list-style: disc; display: grid; gap: 8px }

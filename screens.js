@@ -3,7 +3,7 @@ import { glyph, kanjiDay, kanjiWeekday, motifOf, stamp } from './art.js';
 import { editPage } from './editscreens.js';
 import { countEdits } from './edit.js';
 import { h } from './html.js';
-import { at, cardsOn, clock, dayLabel, duration, leaveAt, leftOver, localDate, nowNext, pickDay, reminders, rm, signs, skyAt, yen } from './logic.js';
+import { against, at, cardsOn, clock, dayLabel, duration, leaveAt, leftOver, localDate, nowNext, pickDay, reminders, rm, signs, skyAt, yen } from './logic.js';
 import { moneyPage } from './moneyscreens.js';
 import { box, editBtn, fold, pair, sources, titled, web, yours } from './parts.js';
 import { app, media, state, view } from './store.js';
@@ -80,6 +80,7 @@ export function cardSheet(c) {
       ${papers.map((p, i) => h`<button data-act="shot" data-id="${p.id}">Full voucher${papers.length > 1 ? ` ${i + 1}` : ''}</button>`)}
       ${c.booked && h`<button data-act="addticket" data-id="${c.id}">${mine.length ? 'Add another picture' : 'Add QR or ticket picture'}</button>`}</div>
     ${!c.booked && h`<div class="callout"><p><b>${c.deadline ? `Book by ${homeDay(c.deadline)}, ${clock(c.deadline, view.trip.settings.homeZone)} ${view.trip.settings.homeName} time` : 'Book this soon'}</b></p><p>${c.advice}</p><p>${web(c.link, 'Open the booking site')}</p><button class="main" data-act="book" data-id="${c.id}">I booked it</button></div>`}
+    ${c.booked && c.manage && h`<p class="links">${web(c.manage, 'See or cancel your booking')}</p>`}
     ${c.how && h`<h3>How to use it</h3><p>${c.how}</p>`}${c.more?.length > 0 && h`<dl>${c.more.map(x => pair(x.k, x.v))}</dl>`}
     ${c.mine && h`<div class="btns"><button data-act="book" data-id="${c.id}">Edit booking</button><button data-act="unbook" data-id="${c.id}">Mark as not booked</button></div>`}<div class="btns">${editBtn('Edit this card', 'wallet', c.id)}</div>${yours(c)}${sources(c.src)}</div>`;
 }
@@ -150,13 +151,13 @@ export const screens = {
       ${mine.length > 0 && h`<h2>${live ? 'Coming up' : 'To do before you go'}</h2><ul class="rem">${mine.map(r => remindRow(r, now))}</ul>`}
       ${live && !main && h`<section class="callout"><h3>All done for today</h3><p>Charge your phone, then look at tomorrow.</p></section>`}
       ${weatherOf(d.date)}${cardsOn(view.trip.wallet, d.date).length > 0 && h`<h2>Cards for this day</h2><div class="rail">${cardsOn(view.trip.wallet, d.date).map(c => pass(c))}</div>`}
-      <h2>The day</h2>${timeline(d, live ? nn.now : null, hidden)}
+      <h2>The day</h2>${fromExcel(d)}${timeline(d, live ? nn.now : null, hidden)}
       ${checks(d, 'morning')}${checks(d, 'evening')}${dayNotes(d)}</div>`;
   },
   days(date) {
     const auto = pickDay(view.trip.days, Date.now()), d = view.trip.days.find(x => x.date === (date || view.picked));
     if (d) { const live = d === auto.day && auto.phase === 'during'; return h`<div class="${d.line}" id="swipe"><a class="btn backbtn" href="#days/all">${glyph('back')} All days</a>${cover(d, Date.now(), live)}${weatherOf(d.date)}
-      ${cardsOn(view.trip.wallet, d.date).length > 0 && h`<h2>Cards for this day</h2><div class="rail">${cardsOn(view.trip.wallet, d.date).map(c => pass(c))}</div>`}<h2>The day</h2>${timeline(d, live ? nowNext(d.stops, state.marks, Date.now()).now : null, new Set())}${checks(d, 'morning')}${checks(d, 'evening')}${dayNotes(d)}</div>`; }
+      ${cardsOn(view.trip.wallet, d.date).length > 0 && h`<h2>Cards for this day</h2><div class="rail">${cardsOn(view.trip.wallet, d.date).map(c => pass(c))}</div>`}<h2>The day</h2>${fromExcel(d)}${timeline(d, live ? nowNext(d.stops, state.marks, Date.now()).now : null, new Set())}${checks(d, 'morning')}${checks(d, 'evening')}${dayNotes(d)}</div>`; }
     return h`<h1>${view.trip.days.length} days</h1><ul class="album">${view.trip.days.map(x => { const n = x.stops.filter(s => state.marks[s.id] === 'done').length; return h`<li class="${x.line}"><a href="#days/${x.date}" ${x === auto.day && auto.phase === 'during' ? h`aria-current="date"` : ''}>${image('print:' + x.date, '', 1024, 680)}<span class="cartouche" lang="ja" aria-hidden="true">${kanjiDay(x.date)}</span><span class="cap"><span class="date">${dayLabel(x.date)}</span><b>${x.title}</b><span class="soft">${n ? `${n} of ${x.stops.length} stamped` : `${x.stops.length} stops`}</span></span></a></li>`; })}</ul>`;
   },
   wallet() {
@@ -176,7 +177,17 @@ export const screens = {
 };
 
 const printCredit = d => { const art = view.trip.photos['print:' + d.date]; return art && h`<p class="credit">Picture at the top: ${art.shows}. ${art.by}.</p>`; };
-const dayNotes = d => h`${rideTimes(d)}${d.changes.length > 0 && fold('chg-' + d.date, `Changed from your handbook (${d.changes.length})`, h`<ul class="plain chg">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`)}<div class="btns">${editBtn('Edit this day', 'days', d.date)}<a class="btn small" href="#edit/stops/${d.date}">Edit the stops</a>${editBtn('Add a stop', 'stops', '', d.date)}</div>${printCredit(d)}`;
+const CHANGE = { same: 'Same', time: 'New time', name: 'New name', new: 'New', in: 'Moved here', out: 'Moved', gone: 'Taken out' };
+const cell = (x, none) => (x ? h`<td>${x.time && h`<b class="num">${x.time}</b> `}${x.title}</td>` : h`<td class="soft">${none}</td>`);
+/** Your workbook next to the plan now, then the reasons. */
+const fromExcel = d => {
+  const rows = d.was?.length > 0 ? against(view.trip, d) : [], why = d.changes.length > 0 && h`<h3>Why it changed</h3><ul class="plain chg">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`;
+  if (!rows.length) return d.changes.length > 0 && fold('chg-' + d.date, 'Changed from your Excel plan', why);
+  const n = k => rows.filter(r => k.includes(r.kind)).length, sum = [[n(['new', 'in']), 'added'], [n(['gone', 'out']), 'removed'], [n(['time']), 'at a new time'], [n(['same', 'name']), 'at the same time']].filter(x => x[0]).map(x => x.join(' ')).join(', ');
+  return fold('chg-' + d.date, 'Your Excel plan and the plan now', h`<p>${sum}.</p><table class="excel"><thead><tr><th scope="col">Excel plan</th><th scope="col">Plan now</th></tr></thead>
+    ${rows.map(r => h`<tbody class="k-${r.kind}"><tr><th scope="rowgroup" colspan="2"><span class="flag">${CHANGE[r.kind]}${r.from && ` from ${dayLabel(r.from)}`}${r.to && ` to ${dayLabel(r.to)}`}</span></th></tr><tr>${cell(r.was, 'Not in the Excel plan')}${cell(r.now, r.to ? `See ${dayLabel(r.to)}` : 'Not in the plan now')}</tr></tbody>`)}</table>${why}`);
+};
+const dayNotes = d => h`${rideTimes(d)}<div class="btns">${editBtn('Edit this day', 'days', d.date)}<a class="btn small" href="#edit/stops/${d.date}">Edit the stops</a>${editBtn('Add a stop', 'stops', '', d.date)}</div>${printCredit(d)}`;
 
 const MORE = {
   weather: ['partly', 'Weather and Mount Fuji', weatherPage],
