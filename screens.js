@@ -114,7 +114,7 @@ const FACT = { hours: 'Open', price: 'Price', payment: 'Paying', access: 'Gettin
 function stopPage(id) {
   const f = findStop(id);
   if (!f) return h`<p class="empty">This stop is no longer in the plan.</p><a class="btn" href="#today">Back to today</a>`;
-  const { d, s } = f, mark = state.marks[s.id], card = view.trip.wallet.find(c => c.id === s.card), story = view.trip.stories[s.story], p = view.trip.photos[s.photo], go = leaveAt(s);
+  const { d, s } = f, mark = state.marks[s.id], card = view.trip.wallet.find(c => c.id === s.card), books = view.trip.wallet.find(c => c.id === s.book), story = view.trip.stories[s.story], p = view.trip.photos[s.photo], go = leaveAt(s);
   const urls = [...new Set(Object.values(s.facts).flatMap(x => x.src))];
   return h`<div class="page ${d.line}"><a class="btn backbtn" href="#days/${d.date}">${glyph('back')} ${dayLabel(d.date)}</a>
     ${image(s.photo, 'hero')}${p && h`<p class="credit">${!p.exact && `${p.shows}. `}Photo: ${p.by || 'unknown'}, ${p.license}</p>`}
@@ -122,7 +122,8 @@ function stopPage(id) {
     <p class="lead">${s.do}</p>${go && h`<p class="callout">${go.ride ? h`Your ${go.ride} leaves at <b>${clock(go.at, s.tz)}</b>.` : h`<b>Leave by ${clock(go.at, s.tz)}</b> to arrive on time.`}</p>`}
     <div class="btns"><button class="${mark === 'done' ? '' : 'main'}" data-act="done" data-id="${s.id}">${mark === 'done' ? 'Remove stamp' : 'Stamp as done'}</button><button data-act="skip" data-id="${s.id}">${mark === 'skipped' ? 'Undo skip' : 'Skip'}</button></div>
     <div class="btns"><button data-act="spend" data-id="" data-stop="${s.id}">Add expense</button>${editBtn('Edit stop', 'stops', s.id, d.date)}</div>${yours(s)}
-    ${card && h`<h2>Your ${KINDNAME[card.kind].toLowerCase()}</h2>${pass(card)}`}
+    ${s.link && h`<p class="links">${web(s.link, 'Open the booking site')}</p>`}
+    ${card && h`<h2>Your ${KINDNAME[card.kind].toLowerCase()}</h2>${pass(card)}`}${books && h`<h2>${books.booked ? 'You booked this' : 'Book this'}</h2>${pass(books)}`}
     ${Object.keys(s.facts).length > 0 && h`<dl class="sheet">${Object.entries(FACT).map(([k, label]) => s.facts[k] && pair(label, k === 'addressJa' ? h`<span lang="ja">${s.facts[k].v}</span>` : s.facts[k].v))}${s.spend > 0 && pair('Budget here', `${yen(s.spend)} (${rm(s.spend * view.trip.rate)})`)}</dl>`}
     ${s.routes?.length > 0 && h`<h2 id="way">How to get here</h2>${s.routes.map(routeCard)}`}
     ${(s.meals || []).map(m => h`<h2>${MEAL[m.slot] || 'Places to eat'}</h2><ul class="eats">${m.options.map(eat)}</ul>`)}

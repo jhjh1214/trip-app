@@ -120,7 +120,7 @@ function myEvents(trip, state, card) {
     `SUMMARY:${icsText(title)}`, `LOCATION:${icsText(place)}`, `DESCRIPTION:${icsText(about)}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(say)}`, `TRIGGER:-PT${Math.max(0, mins)}M`, 'END:VALARM', 'END:VEVENT'].map(icsFold).join('\r\n') + '\r\n');
   for (const s of trip.days.flatMap(d => d.stops)) if (s.touched) {
     const c = card.get(s.card), start = at(s.start);
-    add(s.id, s.remind || c, (c && !c.booked ? 'NOT BOOKED YET: ' : '') + s.title, start, at(s.end) || start + 18e5, s.facts.addressJa?.v || s.ja, s.do, s.remind ? Math.round((start - at(s.remind.at)) / 60000) : 60, s.remind?.text || s.title);
+    add(s.id, (s.remind || c) && !card.get(s.book)?.booked, (c && !c.booked ? 'NOT BOOKED YET: ' : '') + s.title, start, at(s.end) || start + 18e5, s.facts.addressJa?.v || s.ja, s.do, s.remind ? Math.round((start - at(s.remind.at)) / 60000) : 60, s.remind?.text || s.title);
   }
   for (const c of trip.wallet) if (c.touched) add(c.id + '-deadline', c.deadline && !c.booked, `Book by now: ${c.title}`, at(c.deadline) - 18e5, at(c.deadline), '', c.advice, 1440, `Book ${c.title} by tomorrow`);
   for (const t of trip.todos || []) if (t.touched) add(t.id + '-todo', t.due && !(state.checks[t.id] ?? t.done), t.title, at(t.due) - 18e5, at(t.due), '', t.text, 60, t.title);
@@ -139,6 +139,7 @@ export function myCalendar(ics, trip, state) {
     if (mine.has(uid)) return mine.get(uid);
     if (gone('stops', uid) || (uid.endsWith('-deadline') && gone('wallet', uid.slice(0, -9))) || (uid.endsWith('-todo') && gone('todos', uid.slice(0, -5)))) return '';
     if (uid.endsWith('-deadline') && card.get(uid.slice(0, -9))?.booked) return '';
+    if (s?.book && card.get(s.book)?.booked) return '';
     if (uid.endsWith('-todo') && state.checks[uid.slice(0, -5)]) return '';
     if (!c?.mine) return block;
     const put = (line, iso, tz) => { if (iso) block = block.replace(new RegExp(`(${line};TZID=[^:]*:)\\d{8}T\\d{6}`), `$1${stampOf(iso, tz)}`); };
@@ -154,7 +155,8 @@ export const cardsOn = (wallet, date) => wallet.filter(c => c.days[0] <= date &&
 /** Everything with a clock attached, soonest first. Done, skipped and booked things drop out; overdue ones stay. */
 export function reminders(trip, state, now) {
   const list = [], home = trip.settings?.homeZone || 'Asia/Kuala_Lumpur';
-  for (const d of trip.days) for (const s of d.stops) if (s.remind && !state.marks[s.id]) list.push({ id: 'r-' + s.id, at: at(s.remind.at), until: at(s.start), text: s.remind.text, stop: s.id, date: d.date, tz: s.tz });
+  const booked = new Set(trip.wallet.filter(c => c.booked).map(c => c.id)); // a stop that is only for booking is then finished
+  for (const d of trip.days) for (const s of d.stops) if (s.remind && !state.marks[s.id] && !booked.has(s.book)) list.push({ id: 'r-' + s.id, at: at(s.remind.at), until: at(s.start), text: s.remind.text, stop: s.id, date: d.date, tz: s.tz });
   for (const c of trip.wallet) if (c.deadline && !c.booked) list.push({ id: 'd-' + c.id, at: at(c.deadline), until: at(c.days[0] + 'T15:00:00Z'), text: `Book ${c.title}`, card: c.id, tz: home, deadline: true });
   for (const t of trip.todos) if (t.due && !(state.checks[t.id] ?? t.done)) list.push({ id: 't-' + t.id, at: at(t.due), until: Infinity, text: t.title, todo: t.id, tz: home, deadline: true });
   return list.filter(r => r.until > now).sort((a, b) => a.at - b.at);
