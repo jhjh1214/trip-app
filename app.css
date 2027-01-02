@@ -138,6 +138,17 @@ progress::-moz-progress-bar { background: var(--line) } progress.over::-moz-prog
 .edits li { display: flex; align-items: center; gap: 10px } .edits .btn { flex: none }
 .editor { display: flex; flex-direction: column; min-height: 0; flex: 1 } .editor .scroll { min-height: 0 } .savebar { padding: 0 0 calc(12px + env(safe-area-inset-bottom)) } .savebar .wide { margin-top: 10px } .editor small, .field + small { display: block; font-size: 15px; margin-top: 4px }
 
+/* weather */
+.weather { background: var(--paper); border-radius: 6px; padding: 6px 16px 10px; margin-top: 18px } .weather > .soft { font-size: 16px; padding-top: 6px } .weather > .soft a { display: inline-block; padding: 10px 0 }
+.sky-rows li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0 } .sky-rows li + li { border-top: 1px solid var(--rule) } .sky-rows .glyph { width: 30px; height: 30px; color: var(--line) }
+.deg { font-family: system-ui, sans-serif } .sky-rows b, .sky-rows i { display: block } .sky-rows i { color: var(--soft); font-size: 16px; line-height: 1.35 } .sky-rows .num { text-align: right }
+.fujiview { border-top: 1px solid var(--rule); padding: 10px 0 4px } .fujiview ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 40px); margin-top: 10px } .fujiview li { text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--soft) }
+.peak { position: relative; display: block; height: 30px } .peak .glyph { position: absolute; left: 50%; bottom: 0; width: 30px; height: 30px; translate: -50% 0; color: var(--blue) }
+.see1 .peak .glyph + .glyph, .see0 .peak .glyph { color: var(--soft); width: 24px; height: 24px } .see1 .peak .glyph + .glyph { stroke: var(--paper); stroke-width: 3; paint-order: stroke; translate: -30% 4px } .see0 .peak .glyph { bottom: 3px }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 12px 0 } .legend > span { display: flex; align-items: center; gap: 8px } .legend .peak { width: 34px }
+.links a { margin-right: 20px } .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.limits { background: var(--well); border-radius: 4px; padding: 8px 12px; margin: 10px 0 } .rides li { padding: 14px 0 4px; border-top: 1px solid var(--rule) } .rides { margin-top: 12px } .rides a { display: inline-block; font-weight: 700; padding: 6px 0 } .rides .soft { display: block }
+
 /* pages */
 .hero { display: block; width: calc(100% + 32px); margin: 8px -16px 0; height: auto; aspect-ratio: 3 / 2; object-fit: cover } .hero + .credit { margin-bottom: 16px }
 .jabtn { border: 0; padding: 2px 0; justify-content: start; font-size: 22px; text-align: left; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 6px }

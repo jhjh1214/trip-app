@@ -7,6 +7,7 @@ import { at, cardsOn, clock, dayLabel, duration, leaveAt, leftOver, localDate, n
 import { moneyPage } from './moneyscreens.js';
 import { box, editBtn, fold, pair, sources, titled, web, yours } from './parts.js';
 import { app, media, state, view } from './store.js';
+import { weatherOf, weatherPage } from './weatherscreens.js';
 
 const span = s => clock(s.start, s.tz) + (s.end ? ` to ${clock(s.end, s.tzEnd)}` : '');
 export const findStop = id => { for (const d of view.trip.days) { const s = d.stops.find(x => x.id === id); if (s) return { d, s }; } return null; };
@@ -83,11 +84,19 @@ export function cardSheet(c) {
     ${c.mine && h`<div class="btns"><button data-act="book" data-id="${c.id}">Edit booking</button><button data-act="unbook" data-id="${c.id}">Mark as not booked</button></div>`}<div class="btns">${editBtn('Edit this card', 'wallet', c.id)}</div>${yours(c)}${sources(c.src)}</div>`;
 }
 
+/** First and last departure. A last one in the small hours still belongs to the same evening. */
+const late = t => (t && t < '04:00' ? `${t} at night` : t);
+const limits = r => (r.first || r.last) && h`<p class="limits"><b>First ${r.first || 'not known'}, last ${late(r.last) || 'not known'}</b>${r.limit && h`<br>${r.limit}`}</p>`;
+const rideTimes = d => {
+  const all = d.stops.flatMap(s => (s.routes || []).filter(r => r.first || r.last).map(r => [s, r]));
+  return all.length > 0 && fold('hours-' + d.date, 'First and last trains and buses', h`<p>A first or last ride can be on another line, or need a change.</p><ul class="rides">${all.map(([s, r]) => h`<li><a href="#stop/${s.id}/way">${r.from} to ${r.to}</a>${r.depart && h`<span class="soft">You leave at ${r.depart}</span>`}${limits(r)}</li>`)}</ul>`);
+};
+
 // ---- one route, drawn like a line map ----
 const routeCard = r => h`<section class="route"><h3>${glyph(MODE[r.mode] || 'walk')}<span>${r.from} to ${r.to}</span></h3>
   ${r.line && h`<p class="service">${r.code && h`<b class="code">${r.code}</b>`} ${r.line}${r.direction && `, toward ${r.direction}`}</p>`}
   <p class="big num">${[r.depart && `${r.depart}${r.arrive ? ` to ${r.arrive}` : ''}`, r.mins && `${r.mins} min`, r.fare ? yen(r.fare) : ''].filter(Boolean).join(', ')}</p>
-  <ol class="steps">${r.steps.map(x => h`<li>${x}</li>`)}</ol>${yours(r)}
+  ${limits(r)}<ol class="steps">${r.steps.map(x => h`<li>${x}</li>`)}</ol>${yours(r)}
   ${r.signs && h`<p class="signs"><i>Look for</i><span lang="ja">${r.signs}</span></p>`}
   <dl>${pair('How often', r.every)}${pair('Platform', r.platform)}${pair('Exit', r.exit)}${pair('With your suitcase', r.luggage)}${pair('If you miss it', r.missed)}</dl>${sources(r.src)}</section>`;
 const MEAL = { cafe: 'Cafés nearby', breakfast: 'Breakfast choices', lunch: 'Lunch choices', dinner: 'Dinner choices', snack: 'Snacks nearby' };
@@ -139,13 +148,13 @@ export const screens = {
         ${nn.now && nn.next && h`<a class="then" href="#stop/${nn.next.id}/way"><span>Then ${clock(nn.next.start, nn.next.tz)}</span><b>${nn.next.title}</b></a>`}</div></section>`}
       ${mine.length > 0 && h`<h2>${live ? 'Coming up' : 'To do before you go'}</h2><ul class="rem">${mine.map(r => remindRow(r, now))}</ul>`}
       ${live && !main && h`<section class="callout"><h3>All done for today</h3><p>Charge your phone, then look at tomorrow.</p></section>`}
-      ${cardsOn(view.trip.wallet, d.date).length > 0 && h`<h2>Cards for this day</h2><div class="rail">${cardsOn(view.trip.wallet, d.date).map(c => pass(c))}</div>`}
+      ${weatherOf(d.date)}${cardsOn(view.trip.wallet, d.date).length > 0 && h`<h2>Cards for this day</h2><div class="rail">${cardsOn(view.trip.wallet, d.date).map(c => pass(c))}</div>`}
       <h2>The day</h2>${timeline(d, live ? nn.now : null, hidden)}
       ${checks(d, 'morning')}${checks(d, 'evening')}${dayNotes(d)}</div>`;
   },
   days(date) {
     const auto = pickDay(view.trip.days, Date.now()), d = view.trip.days.find(x => x.date === (date || view.picked));
-    if (d) { const live = d === auto.day && auto.phase === 'during'; return h`<div class="${d.line}" id="swipe"><a class="btn backbtn" href="#days/all">${glyph('back')} All days</a>${cover(d, Date.now(), live)}
+    if (d) { const live = d === auto.day && auto.phase === 'during'; return h`<div class="${d.line}" id="swipe"><a class="btn backbtn" href="#days/all">${glyph('back')} All days</a>${cover(d, Date.now(), live)}${weatherOf(d.date)}
       ${cardsOn(view.trip.wallet, d.date).length > 0 && h`<h2>Cards for this day</h2><div class="rail">${cardsOn(view.trip.wallet, d.date).map(c => pass(c))}</div>`}<h2>The day</h2>${timeline(d, live ? nowNext(d.stops, state.marks, Date.now()).now : null, new Set())}${checks(d, 'morning')}${checks(d, 'evening')}${dayNotes(d)}</div>`; }
     return h`<h1>${view.trip.days.length} days</h1><ul class="album">${view.trip.days.map(x => { const n = x.stops.filter(s => state.marks[s.id] === 'done').length; return h`<li class="${x.line}"><a href="#days/${x.date}" ${x === auto.day && auto.phase === 'during' ? h`aria-current="date"` : ''}>${image('print:' + x.date, '', 1024, 680)}<span class="cartouche" lang="ja" aria-hidden="true">${kanjiDay(x.date)}</span><span class="cap"><span class="date">${dayLabel(x.date)}</span><b>${x.title}</b><span class="soft">${n ? `${n} of ${x.stops.length} stamped` : `${x.stops.length} stops`}</span></span></a></li>`; })}</ul>`;
   },
@@ -166,9 +175,10 @@ export const screens = {
 };
 
 const printCredit = d => { const art = view.trip.photos['print:' + d.date]; return art && h`<p class="credit">Picture at the top: ${art.shows}. ${art.by}.</p>`; };
-const dayNotes = d => h`${d.changes.length > 0 && fold('chg-' + d.date, `Changed from your handbook (${d.changes.length})`, h`<ul class="plain chg">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`)}<div class="btns">${editBtn('Edit this day', 'days', d.date)}<a class="btn small" href="#edit/stops/${d.date}">Edit the stops</a>${editBtn('Add a stop', 'stops', '', d.date)}</div>${printCredit(d)}`;
+const dayNotes = d => h`${rideTimes(d)}${d.changes.length > 0 && fold('chg-' + d.date, `Changed from your handbook (${d.changes.length})`, h`<ul class="plain chg">${d.changes.map(c => h`<li><b>${c.what}</b><br>${c.why}</li>`)}</ul>`)}<div class="btns">${editBtn('Edit this day', 'days', d.date)}<a class="btn small" href="#edit/stops/${d.date}">Edit the stops</a>${editBtn('Add a stop', 'stops', '', d.date)}</div>${printCredit(d)}`;
 
 const MORE = {
+  weather: ['partly', 'Weather and Mount Fuji', weatherPage],
   stamps: ['torii', 'Stamp book', () => { const all = view.trip.days.map(d => [d, d.stops.filter(s => state.marks[s.id] === 'done')]).filter(x => x[1].length); return all.length ? all.map(([d, list]) => h`<h2>${dayLabel(d.date, true)}</h2><ul class="book">${list.map(s => h`<li><a href="#stop/${s.id}">${stamp(s, d.date)}<span>${s.title}</span></a></li>`)}</ul>`) : h`<p class="lead">Press the circle beside a stop when you finish it. Each place leaves its own stamp here, like the stamp desks in Japanese stations.</p>`; }],
   sos: ['bell', 'Emergency', () => h`<ul class="list">${view.trip.sos.map(s => { const tel = /^\+?[\d-]{3,}$/.test(s.contact); return h`<li class="panel"><h3>${s.title}</h3>${tel ? h`<a class="sos" href="tel:${s.contact.replace(/-/g, '')}">${s.contact}</a>` : h`<p><b>${s.contact}</b></p>`}<p>${s.action}</p></li>`; })}</ul>`, 'sos'],
   phrases: ['lantern', 'Say it in Japanese', () => h`<p class="lead">Tap one to show it full screen.</p><ul class="menu">${view.trip.phrases.map((p, i) => h`<li><button class="phraserow" data-act="phrase" data-id="${i}"><span>${p.en}</span><b lang="ja">${p.ja}</b><i>${p.romaji}</i></button></li>`)}</ul>`, 'phrases'],

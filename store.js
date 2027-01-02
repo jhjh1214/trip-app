@@ -4,7 +4,7 @@ import * as db from './db.js';
 export const KEYS = { marks: {}, checks: {}, notes: {}, mine: {}, expenses: [], moves: [], edits: {} };
 export const state = structuredClone(KEYS);
 // plan is the trip file, flat the plan with your edits, trip also has the times on your tickets
-export const view = { plan: null, flat: null, trip: null, picked: null, open: new Set(), pin: null, fresh: null, filter: { category: '', method: '' } };
+export const view = { plan: null, flat: null, trip: null, weather: null, picked: null, open: new Set(), pin: null, fresh: null, filter: { category: '', method: '' } };
 export const app = { cached: null, version: '' };
 
 const urls = new Map();

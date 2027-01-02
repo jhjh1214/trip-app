@@ -8,6 +8,7 @@ import { amountOf, balance, convert, currency, toNumber } from './money.js';
 import { nameOf, purseSheet, show, today } from './moneyscreens.js';
 import { cardSheet, findStop, screens } from './screens.js';
 import { app, KEYS, media, state, view } from './store.js';
+import { forecastUrl, readForecast, STALE } from './weather.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main'), dialog = $('#dialog');
@@ -145,6 +146,7 @@ async function useTrip(got) {
     else await db.set('trip', data);
   } catch { toast(FULL); return false; }
   view.plan = data; refresh(); navigator.storage?.persist?.();
+  freshen();
   const left = leftOver(view.flat, state, media.pics), lost = left.notes.length + left.bookings.length + left.pics.length;
   draw(); toast(lost ? 'Your trip is ready. Something you saved is no longer in the plan: see More, Trip file and backup.' : 'Your trip is ready');
   return true;
@@ -250,6 +252,10 @@ const actions = {
     getLocked().catch(() => {}); // a failed early download is tried again on submit
     const code = await db.get('code').catch(() => '');
     ask(h`<h2>Download my trip</h2><form data-form="fetch"><label class="field">Trip code<input name="code" value="${code}" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label><p id="getting" role="status">Paste the code. Dashes and spaces do not matter.</p><div class="btns"><button type="button" data-act="close">Cancel</button><button class="main">Open my trip</button></div></form>`);
+  },
+  weather: async () => {
+    toast('Getting the forecast', 20000);
+    try { await getWeather(); draw(); toast('The forecast is up to date'); } catch { toast('No forecast. Check your internet, then try again. The last one stays here.'); }
   },
   import: async () => { const got = await readJson(checkImport); if (got) await useTrip(got); },
   file: i => { const f = media.files[i], data = unb64(f.data); return give(f.name, f.type === 'text/calendar' ? myCalendar(new TextDecoder().decode(data), view.trip, state) : data, f.type); },
@@ -405,6 +411,19 @@ main.addEventListener('touchend', e => {
   if (d) location.hash = 'days/' + d.date;
 }, { passive: true });
 
+// ---- weather: the one thing the app asks the internet for by itself ----
+let asking = null;
+function getWeather() {
+  return asking ||= (async () => {
+    const plan = view.trip.weather, r = await fetch(forecastUrl(plan), { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('forecast');
+    view.weather = readForecast(plan, await r.json(), Date.now(), view.weather);
+    await db.set('weather', view.weather).catch(() => {}); // still shown now, and asked again next time
+  })().finally(() => { asking = null; });
+}
+/** Quietly, when the forecast is old and there is internet. */
+const freshen = () => { if (view.trip?.weather && navigator.onLine && !(Date.now() - view.weather?.at < STALE)) getWeather().then(redraw, () => {}); };
+
 // ---- offline and updates ----
 function status(worker) {
   return new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); worker.postMessage('status', [c.port2]); setTimeout(() => ok(null), 4000); });
@@ -437,13 +456,15 @@ async function start() {
     const [t, ...rest] = await Promise.all(['trip', ...Object.keys(KEYS)].map(db.get));
     view.plan = t?.format === 2 ? t : null;
     Object.keys(KEYS).forEach((k, i) => { if (rest[i]) state[k] = rest[i]; });
+    view.weather = (await db.get('weather')) || null;
     await media.load();
     refresh();
   } catch { main.innerHTML = h`<h1>Your data could not be opened</h1><p>Close the app fully and open it again. Nothing has been deleted.</p>`.s; return; }
   draw();
   offline().catch(() => {});
+  freshen();
   setInterval(redraw, 30000);
   let away = 0;
-  document.addEventListener('visibilitychange', () => { if (document.hidden) away = Date.now(); else { if (Date.now() - away > 18e5) view.picked = null; redraw(); } }); // back after half an hour: show today
+  document.addEventListener('visibilitychange', () => { if (document.hidden) away = Date.now(); else { if (Date.now() - away > 18e5) view.picked = null; redraw(); freshen(); } }); // back after half an hour: show today
 }
 start();
